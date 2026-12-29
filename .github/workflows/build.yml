@@ -59,6 +59,83 @@ jobs:
           sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=app.meowgram.messenger/' gradle.properties
           find . -name google-services.json -exec sed -i 's/org\.telegram\.messenger/app.meowgram.messenger/g' {} +
 
+      - name: Set name and icon
+        run: |
+          R=TMessagesProj/src/main/res
+          mkdir -p $R/drawable $R/mipmap-anydpi $R/mipmap-anydpi-v26
+          cat > $R/drawable/meow_bg.xml <<'XML'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient android:angle="270" android:startColor="#2AABEE" android:endColor="#229ED9"/>
+          </shape>
+          XML
+          cat > $R/drawable/meow_fg.xml <<'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+            <group android:translateX="18" android:translateY="18" android:scaleX="0.140625" android:scaleY="0.140625">
+              <path android:fillColor="#FFFFFF" android:pathData="M128 112 C160 135 190 160 205 185 Q256 170 307 185 C322 160 352 135 384 112 C392 160 395 205 390 235 C410 265 412 300 398 330 C372 385 315 408 256 408 C197 408 140 385 114 330 C100 300 102 265 122 235 C117 205 120 160 128 112Z"/>
+              <path android:fillColor="#C8DAEA" android:pathData="M140 138 C160 152 178 170 188 186 Q165 195 142 214 C138 188 138 162 140 138Z"/>
+              <path android:fillColor="#C8DAEA" android:pathData="M372 138 C352 152 334 170 324 186 Q347 195 370 214 C374 188 374 162 372 138Z"/>
+              <path android:fillColor="#229ED9" android:pathData="M160 272 Q195 250 232 284 Q200 305 176 292 Q164 286 160 272Z"/>
+              <path android:fillColor="#229ED9" android:pathData="M352 272 Q317 250 280 284 Q312 305 336 292 Q348 286 352 272Z"/>
+              <path android:fillColor="#229ED9" android:pathData="M236 326 Q256 316 276 326 Q270 342 256 350 Q242 342 236 326Z"/>
+            </group>
+          </vector>
+          XML
+          cat > $R/mipmap-anydpi/meow_icon.xml <<'XML'
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@drawable/meow_bg"/>
+              <item android:drawable="@drawable/meow_fg"/>
+          </layer-list>
+          XML
+          cat > $R/mipmap-anydpi-v26/meow_icon.xml <<'XML'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/meow_bg"/>
+              <foreground android:drawable="@drawable/meow_fg"/>
+          </adaptive-icon>
+          XML
+          find . -name 'AndroidManifest*.xml' -path './TMessagesProj*' -not -path '*/build/*' -exec sed -i -E \
+            -e 's#(android:(icon|roundIcon)=")@mipmap/ic_launcher[A-Za-z0-9_]*"#\1@mipmap/meow_icon"#g' \
+            -e 's#(android:label=")@string/AppName(Beta)?"#\1Meowgram"#g' {} +
+          grep -rq '@mipmap/meow_icon' --include='AndroidManifest*.xml' . || { echo "Icon not applied"; grep -rn 'android:icon' --include='AndroidManifest*.xml' .; exit 1; }
+          grep -rq 'android:label="Meowgram"' --include='AndroidManifest*.xml' . || { echo "Name not applied"; grep -rn 'android:label' --include='AndroidManifest*.xml' .; exit 1; }
+
+      - name: Rename Telegram to Meowgram in texts (en, fa)
+        run: |
+          cat > /tmp/brand.py <<'PY'
+          import re
+          p = "TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java"
+          s = open(p, encoding="utf-8").read()
+          decl = re.compile(r"^([ \t]*)((?:(?:public|private|protected|static|final)[ \t]+)+)String[ \t]+(getString|getStringInternal|formatString|formatStringSimple|formatPluralString|formatPluralStringComma|getPluralString)[ \t]*\(([^()]*)\)[ \t]*\{", re.M)
+          found = []
+          def wrap(m):
+              ind, mods, name, params = m.groups()
+              args = ", ".join(x.split()[-1] for x in params.split(",") if x.strip())
+              orig = name + "__orig"
+              found.append(name)
+              return (f"{ind}{mods}String {name}({params}) {{\n"
+                      f"{ind}    return meowBrand({orig}({args}));\n"
+                      f"{ind}}}\n\n"
+                      f"{ind}{mods}String {orig}({params}) {{")
+          s = decl.sub(wrap, s)
+          if "getStringInternal" not in found or "formatString" not in found:
+              raise SystemExit("Text methods not found: " + str(found))
+          helper = r"""
+              private static String meowBrand(String v) {
+                  if (v == null) return null;
+                  String lang = java.util.Locale.getDefault().getLanguage();
+                  if (!lang.equals("en") && !lang.equals("fa")) return v;
+                  v = v.replaceAll("(?<![A-Za-z0-9_./@-])Telegram(?![A-Za-z0-9_]|\\.[A-Za-z]|/| Premium| Stars)", "Meowgram");
+                  return v.replaceAll("\u062a\u0644\u06af\u0631\u0627\u0645(?![ \u200c]*(\u067e\u0631\u0645\u06cc\u0648\u0645|\u067e\u0631\u06cc\u0645\u06cc\u0648\u0645|\u0627\u0633\u062a\u0627\u0631\u0632))", "\u0645\u06cc\u0648\u06af\u0631\u0627\u0645");
+              }
+          """
+          i = s.rindex("}")
+          s = s[:i] + helper + s[i:]
+          open(p, "w", encoding="utf-8").write(s)
+          print("Wrapped:", found)
+          PY
+          python3 /tmp/brand.py
+
       - name: Build only for arm64
         run: |
           find . -name build.gradle -path './TMessagesProj*' -exec sed -i -E "s/abiFilters +([\"'][A-Za-z0-9_-]+[\"'](, *)?)+/abiFilters \"arm64-v8a\"/g" {} +
