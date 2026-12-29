@@ -1,4 +1,4 @@
-name: Build Miogram
+name: Build Meowgram
 
 on:
   workflow_dispatch:
@@ -44,8 +44,8 @@ jobs:
       - name: Set own package id
         run: |
           grep -q '^APP_PACKAGE=' gradle.properties || { echo "APP_PACKAGE not found in gradle.properties"; exit 1; }
-          sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=app.miogram.messenger/' gradle.properties
-          find . -name google-services.json -exec sed -i 's/org\.telegram\.messenger/app.miogram.messenger/g' {} +
+          sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=app.meowgram.messenger/' gradle.properties
+          find . -name google-services.json -exec sed -i 's/org\.telegram\.messenger/app.meowgram.messenger/g' {} +
 
       - name: Build only for arm64
         run: |
@@ -57,7 +57,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: miogram-apk
+          name: meowgram-apk
           path: TMessagesProj_AppStandalone/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 5
