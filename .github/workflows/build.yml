@@ -47,6 +47,11 @@ jobs:
           sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=app.miogram.messenger/' gradle.properties
           find . -name google-services.json -exec sed -i 's/org\.telegram\.messenger/app.miogram.messenger/g' {} +
 
+      - name: Build only for arm64
+        run: |
+          find . -name build.gradle -path './TMessagesProj*' -exec sed -i -E "s/abiFilters +([\"'][A-Za-z0-9_-]+[\"'](, *)?)+/abiFilters \"arm64-v8a\"/g" {} +
+          grep -rn --include=build.gradle abiFilters TMessagesProj*
+
       - name: Build APK
         run: gradle :TMessagesProj_AppStandalone:assembleAfatStandalone --stacktrace
 
