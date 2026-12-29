@@ -7,6 +7,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      # ccache for the native (C/C++) code
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
     steps:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -23,6 +29,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.9.2'
+          cache-read-only: false
+
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: meowgram-arm64
+          max-size: 2G
 
       - name: Install Android tools
         run: |
@@ -53,7 +65,11 @@ jobs:
           grep -rn --include=build.gradle abiFilters TMessagesProj*
 
       - name: Build APK
-        run: gradle :TMessagesProj_AppStandalone:assembleAfatStandalone --stacktrace
+        run: gradle :TMessagesProj_AppStandalone:assembleAfatStandalone --build-cache --stacktrace
+
+      - name: Show cache stats
+        if: always()
+        run: ccache -s
 
       - uses: actions/upload-artifact@v4
         with:
