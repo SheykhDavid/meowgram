@@ -1,0 +1,52 @@
+name: Build Miogram
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.2'
+
+      - name: Install Android tools
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Set API keys
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_HASH: ${{ secrets.APP_HASH }}
+        run: |
+          test -n "$APP_ID" && test -n "$APP_HASH" || { echo "APP_ID or APP_HASH secret is missing"; exit 1; }
+          F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
+          sed -i -E "s/(int APP_ID = )[^;]+;/\1${APP_ID};/" "$F"
+          sed -i -E "s/(String APP_HASH = )\"[^\"]*\";/\1\"${APP_HASH}\";/" "$F"
+          grep -qF "APP_ID = ${APP_ID};" "$F" && grep -qF "\"${APP_HASH}\"" "$F" || { echo "Could not set keys"; exit 1; }
+
+      - name: Build APK
+        run: gradle :TMessagesProj_AppStandalone:assembleAfatStandalone --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miogram-apk
+          path: TMessagesProj_AppStandalone/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 5
