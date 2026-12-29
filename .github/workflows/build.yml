@@ -41,6 +41,12 @@ jobs:
           sed -i -E "s/(String APP_HASH = )\"[^\"]*\";/\1\"${APP_HASH}\";/" "$F"
           grep -qF "APP_ID = ${APP_ID};" "$F" && grep -qF "\"${APP_HASH}\"" "$F" || { echo "Could not set keys"; exit 1; }
 
+      - name: Set own package id
+        run: |
+          grep -q '^APP_PACKAGE=' gradle.properties || { echo "APP_PACKAGE not found in gradle.properties"; exit 1; }
+          sed -i 's/^APP_PACKAGE=.*/APP_PACKAGE=app.miogram.messenger/' gradle.properties
+          find . -name google-services.json -exec sed -i 's/org\.telegram\.messenger/app.miogram.messenger/g' {} +
+
       - name: Build APK
         run: gradle :TMessagesProj_AppStandalone:assembleAfatStandalone --stacktrace
 
