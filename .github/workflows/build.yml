@@ -216,7 +216,9 @@ jobs:
                   dir.mkdirs();
                   db = SQLiteDatabase.openOrCreateDatabase(new File(dir, "vault.db"), null);
                   db.execSQL("CREATE TABLE IF NOT EXISTS gifs(id INTEGER PRIMARY KEY, data BLOB, caption TEXT, ocr TEXT, path TEXT, thumb TEXT, dialog INTEGER, msg INTEGER, done INTEGER DEFAULT 0, freed INTEGER DEFAULT 0)");
+                  db.execSQL("CREATE TABLE IF NOT EXISTS hidden(id INTEGER PRIMARY KEY)");
                   db.execSQL("CREATE TABLE IF NOT EXISTS sources(dialog INTEGER PRIMARY KEY, title TEXT, last INTEGER DEFAULT 0)");
+                  db.execSQL("CREATE TABLE IF NOT EXISTS cleared(x INTEGER PRIMARY KEY)");
               }
 
               private void changed(String s) {
@@ -233,6 +235,10 @@ jobs:
 
               private void add(TLRPC.Document d, String caption, long dialog, int msg) {
                   if (d == null || d.id == 0 || !MessageObject.isGifDocument(d)) return;
+                  Cursor gone = db.rawQuery("SELECT 1 FROM hidden WHERE id=" + d.id, null);
+                  boolean deleted = gone.moveToFirst();
+                  gone.close();
+                  if (deleted) return;
                   SerializedData out = new SerializedData(d.getObjectSize());
                   d.serializeToStream(out);
                   ContentValues v = new ContentValues();
@@ -243,11 +249,14 @@ jobs:
                   v.put("dialog", dialog);
                   v.put("msg", msg);
                   db.insertWithOnConflict("gifs", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+                  // Remember the chat message of a GIF that was first imported from the saved list.
+                  if (msg != 0) db.execSQL("UPDATE gifs SET dialog=" + dialog + ", msg=" + msg + " WHERE msg=0 AND id=" + d.id);
               }
 
               /** Called when the user saves a GIF in Telegram. */
               public void onSaved(TLRPC.Document d) {
                   sync.execute(() -> {
+                      if (d != null) db.delete("hidden", "id=" + d.id, null);
                       add(d, "", 0, 0);
                       process();
                   });
@@ -297,24 +306,6 @@ jobs:
 
               public interface Resolved {
                   void on(TLRPC.Document document, Object parent);
-              }
-
-              /** Results for the chat's GIF search panel. */
-              public ArrayList<LocalGif> find(String text, Runnable primed) {
-                  ArrayList<LocalGif> res = new ArrayList<>();
-                  if (normalize(text).isEmpty()) return res;
-                  for (Gif g : search(text)) {
-                      res.add(new LocalGif(g.id, g.path, g.document()));
-                      if (res.size() == 60) break;
-                  }
-                  quick.execute(() -> {
-                      boolean copied = false;
-                      for (LocalGif g : res) {
-                          copied |= prime(g.document, g.path);
-                      }
-                      if (copied) AndroidUtilities.runOnUIThread(primed);
-                  });
-                  return res;
               }
 
               /** Puts the saved file back into Telegram's cache so it can play offline. */
@@ -372,15 +363,19 @@ jobs:
               }
 
               private void syncSource(long dialog, int last) {
+                  // last = -1 after "clear list": only remember where the chat is now, do not import history.
+                  boolean markOnly = last < 0;
+                  if (markOnly) last = 0;
                   int offset = 0, newest = last, count = 0;
                   while (true) {
+                      if (clearing) return;
                       TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
                       req.peer = MessagesController.getInstance(account).getInputPeer(dialog);
                       req.q = "";
                       req.filter = new TLRPC.TL_inputMessagesFilterGif();
                       req.offset_id = offset;
                       req.min_id = last;
-                      req.limit = 100;
+                      req.limit = markOnly ? 1 : 100;
                       String[] error = new String[1];
                       TLObject res = request(req, error);
                       if (!(res instanceof TLRPC.messages_Messages)) {
@@ -389,6 +384,10 @@ jobs:
                       }
                       ArrayList<TLRPC.Message> messages = ((TLRPC.messages_Messages) res).messages;
                       if (messages.isEmpty()) break;
+                      if (markOnly) {
+                          newest = messages.get(0).id;
+                          break;
+                      }
                       for (TLRPC.Message m : messages) {
                           if (offset == 0 || m.id < offset) offset = m.id;
                           newest = Math.max(newest, m.id);
@@ -408,6 +407,10 @@ jobs:
               }
 
               public ArrayList<Gif> search(String query) {
+                  return search(query, 600);
+              }
+
+              public ArrayList<Gif> search(String query, int limit) {
                   StringBuilder where = new StringBuilder("1");
                   ArrayList<String> args = new ArrayList<>();
                   for (String word : normalize(query).split(" ")) {
@@ -415,7 +418,7 @@ jobs:
                       where.append(" AND (caption || ' ' || ocr) LIKE ?");
                       args.add("%" + word + "%");
                   }
-                  return query(where.toString(), args.toArray(new String[0]), 600);
+                  return query(where.toString(), args.toArray(new String[0]), limit);
               }
 
               private ArrayList<Gif> query(String where, String[] args, int limit) {
@@ -615,7 +618,63 @@ jobs:
                   });
               }
 
-              public void send(Gif g, long peer) {
+              private volatile boolean clearing;
+
+              /** False after "clear list" until the user presses refresh. */
+              public boolean autoImport() {
+                  Cursor c = db.rawQuery("SELECT 1 FROM cleared", null);
+                  boolean cleared = c.moveToFirst();
+                  c.close();
+                  return !cleared;
+              }
+
+              public void allowAutoImport() {
+                  db.execSQL("DELETE FROM cleared");
+              }
+
+              /** Empties the list. Source chats stay, but only their new GIFs are added from now on. */
+              public void clearAll(Runnable done) {
+                  clearing = true;
+                  sync.execute(() -> {
+                      clearing = false;
+                      ArrayList<Gif> all = query("1", null, 1000000);
+                      db.execSQL("INSERT OR IGNORE INTO cleared(x) VALUES(1)");
+                      db.execSQL("UPDATE sources SET last=-1");
+                      db.delete("gifs", null, null);
+                      worker.execute(() -> {
+                          FileLoader loader = FileLoader.getInstance(account);
+                          for (Gif g : all) {
+                              try {
+                                  TLRPC.Document d = g.document();
+                                  for (boolean cache : new boolean[]{false, true}) {
+                                      File copy = loader.getPathToAttach(d, cache);
+                                      if (copy != null) copy.delete();
+                                  }
+                              } catch (Exception e) {
+                                  FileLog.e(e);
+                              }
+                              new File(dir, g.id + ".mp4").delete();
+                              new File(dir, g.id + ".jpg").delete();
+                          }
+                          changed("");
+                          AndroidUtilities.runOnUIThread(done);
+                      });
+                      syncAll();
+                  });
+              }
+
+              /** Removes a GIF from the library only; chats and Telegram's saved list are not touched. */
+              public void delete(Gif g, Runnable done) {
+                  sync.execute(() -> {
+                      db.execSQL("INSERT OR IGNORE INTO hidden(id) VALUES(" + g.id + ")");
+                      db.delete("gifs", "id=" + g.id, null);
+                      new File(dir, g.id + ".mp4").delete();
+                      new File(dir, g.id + ".jpg").delete();
+                      AndroidUtilities.runOnUIThread(done);
+                  });
+              }
+
+              public void send(Gif g, long peer, String caption, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
                   sync.execute(() -> {
                       Object[] parent = new Object[1];
                       TLRPC.Document d = fresh(g, parent);
@@ -623,7 +682,8 @@ jobs:
                           if (!(d instanceof TLRPC.TL_document)) return;
                           String path = g.path != null && new File(g.path).exists() ? g.path : null;
                           SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(
-                                  (TLRPC.TL_document) d, null, path, peer, null, null, null, null, null, null, true, 0, 0, 0, parent[0], null, false));
+                                  (TLRPC.TL_document) d, null, path, peer, null, null, caption, null, null, null,
+                                  notify, scheduleDate, scheduleRepeatPeriod, 0, parent[0], null, false));
                       });
                   });
               }
@@ -632,128 +692,207 @@ jobs:
           cat > $M/ui/GifVaultActivity.java <<'JAVA2'
           package org.telegram.ui;
 
-          import android.app.AlertDialog;
           import android.content.Context;
           import android.os.Bundle;
           import android.text.Editable;
           import android.text.TextWatcher;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
           import android.view.View;
           import android.view.ViewGroup;
-          import android.widget.*;
+          import android.widget.EditText;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import androidx.annotation.NonNull;
+          import androidx.recyclerview.widget.GridLayoutManager;
+          import androidx.recyclerview.widget.RecyclerView;
 
           import org.telegram.messenger.*;
           import org.telegram.messenger.meow.GifVault;
           import org.telegram.tgnet.TLRPC;
           import org.telegram.ui.ActionBar.ActionBar;
+          import org.telegram.ui.ActionBar.ActionBarMenuItem;
+          import org.telegram.ui.ActionBar.AlertDialog;
           import org.telegram.ui.ActionBar.BaseFragment;
           import org.telegram.ui.ActionBar.Theme;
           import org.telegram.ui.Cells.ContextLinkCell;
+          import org.telegram.ui.Components.AlertsCreator;
+          import org.telegram.ui.Components.ItemOptions;
+          import org.telegram.ui.Components.LayoutHelper;
+          import org.telegram.ui.Components.RecyclerListView;
+          import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
           import java.util.ArrayList;
 
           public class GifVaultActivity extends BaseFragment {
 
+              private static final int MENU_SOURCES = 1, MENU_FREE = 2, MENU_CLEAR = 3;
+
               private GifVault vault;
               private EditText search;
               private TextView status;
               private ArrayList<GifVault.Gif> gifs = new ArrayList<>();
-              private BaseAdapter adapter;
+              private RecyclerListView grid;
+              private RecyclerListView.SelectionAdapter adapter;
+              private RecyclerListView.OnItemClickListener onClick;
+              private GifVault.Gif pressed;
+
+              /** Gives the same long-press preview as Telegram's GIF panel, with our own menu. */
+              private final ContentPreviewViewer.ContentPreviewViewerDelegate preview = new ContentPreviewViewer.ContentPreviewViewerDelegate() {
+                  @Override
+                  public long getDialogId() {
+                      return 0;
+                  }
+
+                  @Override
+                  public ItemOptions getCustomItemOptions(@NonNull ViewGroup container, @NonNull View scrimView) {
+                      final GifVault.Gif gif = pressed;
+                      if (gif == null) return null;
+                      ItemOptions options = ItemOptions.makeOptions(container, getResourceProvider(), scrimView);
+                      options.add(R.drawable.msg_send, LocaleController.getString(R.string.SendGifPreview),
+                              () -> pickChat(true, dialog -> vault.send(gif, dialog, null, true, 0, 0)));
+                      options.add(R.drawable.input_notify_off, LocaleController.getString(R.string.SendWithoutSound),
+                              () -> pickChat(true, dialog -> vault.send(gif, dialog, null, false, 0, 0)));
+                      options.add(R.drawable.msg_autodelete, LocaleController.getString(R.string.Schedule),
+                              () -> pickChat(true, dialog -> AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), dialog,
+                                      (notify, date, repeat) -> vault.send(gif, dialog, null, notify, date, repeat))));
+                      options.add(R.drawable.outline_caption_24, LocaleController.getString(R.string.AddACaption), () -> addCaption(gif));
+                      if (gif.msgId != 0) {
+                          options.add(R.drawable.msg_openin, LocaleController.getString(R.string.ShowInChat), () -> showInChat(gif));
+                      }
+                      options.add(R.drawable.msg_delete, LocaleController.getString(R.string.Delete), true, () -> delete(gif));
+                      return options;
+                  }
+              };
 
               @Override
               public View createView(Context context) {
                   vault = GifVault.get(currentAccount);
                   actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-                  actionBar.setTitle("مخزن گیف");
+                  actionBar.setTitle("GIF Vault");
                   actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                       @Override
                       public void onItemClick(int id) {
                           if (id == -1) finishFragment();
+                          else if (id == MENU_SOURCES) showSources();
+                          else if (id == MENU_FREE) confirmFreeSpace();
+                          else if (id == MENU_CLEAR) confirmClear();
                       }
                   });
+                  ActionBarMenuItem more = actionBar.createMenu().addItem(0, R.drawable.ic_ab_other);
+                  more.addSubItem(MENU_SOURCES, R.drawable.msg_list, "چت‌های منبع");
+                  more.addSubItem(MENU_FREE, R.drawable.msg_clear, "خالی کردن فضا");
+                  more.addSubItem(MENU_CLEAR, R.drawable.msg_delete, "خالی کردن لیست");
 
                   LinearLayout root = new LinearLayout(context);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-                  int text = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText);
 
                   search = new EditText(context);
                   search.setHint("جست‌وجو در متن و کپشن");
                   search.setSingleLine(true);
-                  search.setTextColor(text);
+                  search.setTextSize(16);
+                  search.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
                   search.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
+                  search.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(20), Theme.getColor(Theme.key_windowBackgroundGray)));
+                  search.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
+                  search.setGravity(Gravity.CENTER_VERTICAL);
                   search.addTextChangedListener(new TextWatcher() {
                       public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
                       public void onTextChanged(CharSequence s, int a, int b, int c) {}
                       public void afterTextChanged(Editable s) { reload(); }
                   });
-                  root.addView(search, new LinearLayout.LayoutParams(-1, -2));
+                  root.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40, 12, 10, 12, 6));
+
+                  status = new TextView(context);
+                  status.setTextSize(13);
+                  status.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+                  root.addView(status, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 16, 0, 16, 6));
+
+                  grid = new RecyclerListView(context) {
+                      @Override
+                      public boolean onInterceptTouchEvent(MotionEvent event) {
+                          if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                              View child = findChildViewUnder(event.getX(), event.getY());
+                              int position = child == null ? -1 : getChildAdapterPosition(child);
+                              pressed = position >= 0 && position < gifs.size() ? gifs.get(position) : null;
+                          }
+                          boolean handled = ContentPreviewViewer.getInstance().onInterceptTouchEvent(event, this, 0, preview, getResourceProvider());
+                          return super.onInterceptTouchEvent(event) || handled;
+                      }
+                  };
+                  grid.setLayoutManager(new GridLayoutManager(context, 3));
+                  grid.addItemDecoration(new RecyclerView.ItemDecoration() {
+                      @Override
+                      public void getItemOffsets(android.graphics.Rect rect, View view, RecyclerView parent, RecyclerView.State state) {
+                          rect.set(AndroidUtilities.dp(1), AndroidUtilities.dp(1), AndroidUtilities.dp(1), AndroidUtilities.dp(1));
+                      }
+                  });
+                  grid.setAdapter(adapter = new RecyclerListView.SelectionAdapter() {
+                      @Override
+                      public boolean isEnabled(RecyclerView.ViewHolder holder) {
+                          return true;
+                      }
+
+                      @Override
+                      public int getItemCount() {
+                          return gifs.size();
+                      }
+
+                      @Override
+                      public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+                          ContextLinkCell cell = new ContextLinkCell(context) {
+                              @Override
+                              protected void onMeasure(int widthSpec, int heightSpec) {
+                                  super.onMeasure(widthSpec, heightSpec);
+                                  setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(widthSpec));
+                              }
+                          };
+                          cell.setCanPreviewGif(true);
+                          cell.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+                          return new RecyclerListView.Holder(cell);
+                      }
+
+                      @Override
+                      public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                          GifVault.Gif gif = gifs.get(position);
+                          TLRPC.Document document = gif.document();
+                          vault.prime(document, gif.path);
+                          ((ContextLinkCell) holder.itemView).setGif(document, false);
+                      }
+                  });
+                  onClick = (view, position) -> {
+                      GifVault.Gif gif = gifs.get(position);
+                      pickChat(true, dialog -> vault.send(gif, dialog, null, true, 0, 0));
+                  };
+                  grid.setOnItemClickListener(onClick);
+                  grid.setOnTouchListener((v, event) -> ContentPreviewViewer.getInstance().onTouch(event, grid, 0, onClick, preview, getResourceProvider()));
+                  root.addView(grid, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f));
 
                   LinearLayout buttons = new LinearLayout(context);
-                  button(buttons, "افزودن چت", this::pickSource);
-                  button(buttons, "چت‌ها", this::showSources);
-                  button(buttons, "به‌روزرسانی", () -> {
+                  ButtonWithCounterView add = new ButtonWithCounterView(context, getResourceProvider()).setRound();
+                  add.setText("افزودن چت", false);
+                  add.setOnClickListener(v -> pickSource());
+                  buttons.addView(add, LayoutHelper.createLinear(0, 48, 1f));
+                  ButtonWithCounterView refresh = new ButtonWithCounterView(context, false, getResourceProvider()).setRound();
+                  refresh.setText("به‌روزرسانی", false);
+                  refresh.setOnClickListener(v -> {
+                      vault.allowAutoImport();
                       vault.importSaved();
                       vault.syncAll();
                   });
-                  button(buttons, "خالی کردن فضا", () -> new AlertDialog.Builder(getParentActivity())
-                          .setMessage("فایل گیف‌ها پاک شود؟ فهرست، متن و تصویرهای کوچک می‌مانند.")
-                          .setPositiveButton("پاک کن", (d, w) -> vault.freeSpace(this::reload))
-                          .setNegativeButton("لغو", null).show());
-                  root.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
-
-                  status = new TextView(context);
-                  status.setTextColor(text);
-                  status.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), AndroidUtilities.dp(4));
-                  root.addView(status);
-
-                  GridView grid = new GridView(context);
-                  grid.setNumColumns(3);
-                  grid.setHorizontalSpacing(AndroidUtilities.dp(2));
-                  grid.setVerticalSpacing(AndroidUtilities.dp(2));
-                  adapter = new BaseAdapter() {
-                      public int getCount() { return gifs.size(); }
-                      public Object getItem(int i) { return gifs.get(i); }
-                      public long getItemId(int i) { return gifs.get(i).id; }
-                      public View getView(int i, View view, ViewGroup parent) {
-                          FrameLayout box = (FrameLayout) view;
-                          if (box == null) {
-                              box = new FrameLayout(context);
-                              box.setLayoutParams(new AbsListView.LayoutParams(-1, AndroidUtilities.dp(120)));
-                              ContextLinkCell created = new ContextLinkCell(context);
-                              created.setCanPreviewGif(true);
-                              box.addView(created, new FrameLayout.LayoutParams(-1, -1));
-                          }
-                          ContextLinkCell cell = (ContextLinkCell) box.getChildAt(0);
-                          GifVault.Gif gif = gifs.get(i);
-                          TLRPC.Document document = gif.document();
-                          vault.prime(document, gif.path);
-                          cell.setGif(document, false);
-                          cell.setClickable(false);
-                          cell.setFocusable(false);
-                          return box;
-                      }
-                  };
-                  grid.setAdapter(adapter);
-                  grid.setOnItemClickListener((p, v, position, id) -> {
-                      GifVault.Gif gif = gifs.get(position);
-                      pickChat(true, dialog -> vault.send(gif, dialog));
-                  });
-                  root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+                  buttons.addView(refresh, LayoutHelper.createLinear(0, 48, 1f, 8, 0, 0, 0));
+                  root.addView(buttons, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 12, 8, 12, 12));
 
                   fragmentView = root;
                   vault.listener = this::reload;
-                  vault.importSaved();
+                  if (vault.autoImport()) vault.importSaved();
                   vault.syncAll();
                   reload();
                   return fragmentView;
-              }
-
-              private void button(LinearLayout row, String title, Runnable action) {
-                  Button b = new Button(row.getContext());
-                  b.setText(title);
-                  b.setTextSize(11);
-                  b.setOnClickListener(v -> action.run());
-                  row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
               }
 
               private void reload() {
@@ -761,6 +900,56 @@ jobs:
                   gifs = vault.search(search.getText().toString());
                   adapter.notifyDataSetChanged();
                   status.setText("کل: " + vault.count() + "  " + vault.status);
+              }
+
+              private void addCaption(GifVault.Gif gif) {
+                  EditText input = new EditText(getParentActivity());
+                  input.setHint(LocaleController.getString(R.string.AddACaption));
+                  input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+                  input.setHintTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+                  FrameLayout box = new FrameLayout(getParentActivity());
+                  box.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 24, 0, 24, 0));
+                  showDialog(new AlertDialog.Builder(getParentActivity())
+                          .setTitle(LocaleController.getString(R.string.AddACaption))
+                          .setView(box)
+                          .setPositiveButton(LocaleController.getString(R.string.Send), (d, w) -> {
+                              String caption = input.getText().toString().trim();
+                              pickChat(true, dialog -> vault.send(gif, dialog, caption, true, 0, 0));
+                          })
+                          .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                          .create());
+              }
+
+              private void showInChat(GifVault.Gif gif) {
+                  Bundle args = new Bundle();
+                  if (gif.dialogId > 0) args.putLong("user_id", gif.dialogId);
+                  else args.putLong("chat_id", -gif.dialogId);
+                  args.putInt("message_id", gif.msgId);
+                  presentFragment(new ChatActivity(args));
+              }
+
+              private void delete(GifVault.Gif gif) {
+                  showDialog(new AlertDialog.Builder(getParentActivity())
+                          .setMessage("این گیف از مخزن حذف شود؟")
+                          .setPositiveButton(LocaleController.getString(R.string.Delete), (d, w) -> vault.delete(gif, this::reload))
+                          .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                          .create());
+              }
+
+              private void confirmFreeSpace() {
+                  showDialog(new AlertDialog.Builder(getParentActivity())
+                          .setMessage("فایل گیف‌ها پاک شود؟ فهرست، متن و تصویرهای کوچک می‌مانند.")
+                          .setPositiveButton("پاک کن", (d, w) -> vault.freeSpace(this::reload))
+                          .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                          .create());
+              }
+
+              private void confirmClear() {
+                  showDialog(new AlertDialog.Builder(getParentActivity())
+                          .setMessage("همهٔ گیف‌ها از GIF Vault حذف شوند؟ چت‌ها و گیف‌های سیوشدهٔ تلگرام دست نمی‌خورند. چت‌های منبع می‌مانند و از این به بعد فقط گیف‌های جدیدشان اضافه می‌شود.")
+                          .setPositiveButton("خالی کن", (d, w) -> vault.clearAll(this::reload))
+                          .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+                          .create());
               }
 
               private interface Picked {
@@ -813,27 +1002,168 @@ jobs:
               @Override
               public void onFragmentDestroy() {
                   if (vault != null) vault.listener = null;
+                  ContentPreviewViewer.getInstance().clearDelegate(preview);
                   super.onFragmentDestroy();
               }
           }
           JAVA2
-          cat > $M/messenger/meow/LocalGif.java <<'JAVA3'
-          package org.telegram.messenger.meow;
+          cat > $M/ui/Components/MeowVaultGrid.java <<'JAVA3'
+          package org.telegram.ui.Components;
 
+          import android.content.Context;
+          import android.graphics.Rect;
+          import android.view.View;
+          import android.view.ViewGroup;
+
+          import androidx.annotation.NonNull;
+          import androidx.recyclerview.widget.GridLayoutManager;
+          import androidx.recyclerview.widget.RecyclerView;
+          import androidx.recyclerview.widget.SimpleItemAnimator;
+
+          import org.telegram.messenger.AndroidUtilities;
+          import org.telegram.messenger.FileLoader;
+          import org.telegram.messenger.meow.GifVault;
           import org.telegram.tgnet.TLRPC;
+          import org.telegram.ui.ActionBar.Theme;
+          import org.telegram.ui.Cells.ContextLinkCell;
 
-          /** A vault GIF shown among the chat's GIF search results. */
-          public class LocalGif extends TLRPC.TL_botInlineMediaResult {
-              public long gifId;
-              public String path;
+          import java.util.ArrayList;
 
-              public LocalGif(long gifId, String path, TLRPC.Document d) {
-                  this.gifId = gifId;
-                  this.path = path;
-                  document = d;
-                  id = "meow" + gifId;
-                  type = "gif";
-                  send_message = new TLRPC.TL_botInlineMessageMediaAuto();
+          /** The VAULT page of the chat's emoji panel: same rows and cells as Telegram's GIF page. */
+          public class MeowVaultGrid extends RecyclerListView {
+
+              private static final int PAGE = 300;
+
+              private final GifVault vault;
+              private final ArrayList<GifVault.Gif> gifs = new ArrayList<>();
+              private final ArrayList<TLRPC.Document> documents = new ArrayList<>();
+              private final SelectionAdapter adapter;
+              private final ExtendedGridLayoutManager layoutManager;
+              private String query = "";
+              private int limit = PAGE;
+              private boolean hasMore;
+
+              public MeowVaultGrid(Context context, int account, Theme.ResourcesProvider resourcesProvider) {
+                  super(context, resourcesProvider);
+                  vault = GifVault.get(account);
+
+                  layoutManager = new ExtendedGridLayoutManager(context, 100, true) {
+                      private final Size size = new Size();
+
+                      @Override
+                      protected Size getSizeForItem(int i) {
+                          size.width = size.height = 100;
+                          if (i < 0 || i >= documents.size()) return size;
+                          TLRPC.Document document = documents.get(i);
+                          TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 90);
+                          if (thumb != null && thumb.w != 0 && thumb.h != 0) {
+                              size.width = thumb.w;
+                              size.height = thumb.h;
+                          }
+                          for (int a = 0; a < document.attributes.size(); a++) {
+                              TLRPC.DocumentAttribute attribute = document.attributes.get(a);
+                              if (attribute instanceof TLRPC.TL_documentAttributeImageSize || attribute instanceof TLRPC.TL_documentAttributeVideo) {
+                                  size.width = (float) attribute.w;
+                                  size.height = (float) attribute.h;
+                                  break;
+                              }
+                          }
+                          return size;
+                      }
+                  };
+                  layoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+                      @Override
+                      public int getSpanSize(int position) {
+                          return layoutManager.getSpanSizeForItem(position);
+                      }
+                  });
+                  setLayoutManager(layoutManager);
+
+                  addItemDecoration(new RecyclerView.ItemDecoration() {
+                      @Override
+                      public void getItemOffsets(@NonNull Rect outRect, @NonNull View view, @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+                          int position = parent.getChildAdapterPosition(view);
+                          outRect.left = 0;
+                          outRect.bottom = 0;
+                          outRect.top = AndroidUtilities.dp(2);
+                          outRect.right = layoutManager.isLastInRow(position) ? 0 : AndroidUtilities.dp(2);
+                      }
+                  });
+                  setClipToPadding(false);
+                  if (getItemAnimator() instanceof SimpleItemAnimator) {
+                      ((SimpleItemAnimator) getItemAnimator()).setSupportsChangeAnimations(false);
+                  }
+
+                  setAdapter(adapter = new SelectionAdapter() {
+                      @Override
+                      public boolean isEnabled(RecyclerView.ViewHolder holder) {
+                          return true;
+                      }
+
+                      @Override
+                      public int getItemCount() {
+                          return documents.size();
+                      }
+
+                      @Override
+                      public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+                          ContextLinkCell cell = new ContextLinkCell(context);
+                          cell.setIsKeyboard(true);
+                          cell.setCanPreviewGif(true);
+                          return new RecyclerListView.Holder(cell);
+                      }
+
+                      @Override
+                      public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                          TLRPC.Document document = documents.get(position);
+                          vault.prime(document, gifs.get(position).path);
+                          ((ContextLinkCell) holder.itemView).setGif(document, false);
+                      }
+                  });
+              }
+
+              public GridLayoutManager manager() {
+                  return layoutManager;
+              }
+
+              public TLRPC.Document documentAt(int position) {
+                  return position >= 0 && position < documents.size() ? documents.get(position) : null;
+              }
+
+              public void search(String text) {
+                  String next = text == null ? "" : text;
+                  if (!next.equals(query)) {
+                      query = next;
+                      limit = PAGE;
+                      scrollToPosition(0);
+                  }
+                  reload();
+              }
+
+              public void reload() {
+                  ArrayList<GifVault.Gif> found = vault.search(query, limit);
+                  hasMore = found.size() == limit;
+                  gifs.clear();
+                  documents.clear();
+                  for (GifVault.Gif gif : found) {
+                      TLRPC.Document document = gif.document();
+                      if (document == null) continue;
+                      gifs.add(gif);
+                      documents.add(document);
+                  }
+                  adapter.notifyDataSetChanged();
+              }
+
+              @Override
+              public void onScrolled(int dx, int dy) {
+                  super.onScrolled(dx, dy);
+                  if (dy > 0 && hasMore && layoutManager.findLastVisibleItemPosition() > documents.size() - 12) {
+                      hasMore = false;
+                      post(() -> {
+                          limit += PAGE;
+                          reload();
+                      });
+                  }
               }
           }
           JAVA3
@@ -850,48 +1180,508 @@ jobs:
 
           p = J + "/ui/SettingsActivity.java"
           edit(p, r"^([ \t]*)(items\.add\(SettingCell\.Factory\.of\(10, .*)$",
-               lambda m: m.group(1) + m.group(2) + "\n" + m.group(1) + 'items.add(SettingCell.Factory.of(777, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_data, "\u0645\u062e\u0632\u0646 \u06af\u06cc\u0641"));')
+               lambda m: m.group(1) + m.group(2) + "\n" + m.group(1) + 'items.add(SettingCell.Factory.of(777, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_data, "GIF Vault"));')
           edit(p, r"switch \(item\.id\) \{", lambda m: m.group(0) + "\n            case 777:\n                presentFragment(new GifVaultActivity());\n                break;")
 
           edit(J + "/messenger/MediaDataController.java",
                r"(public void addRecentGif\(TLRPC\.Document document, int date, boolean showReplaceBulletin\) \{\s*if \(document == null\) \{\s*return;\s*\})",
                lambda m: m.group(1) + "\n        org.telegram.messenger.meow.GifVault.get(currentAccount).onSaved(document);")
 
+          # VAULT as a fourth page of the chat's emoji / GIF / sticker panel.
           E = J + "/ui/Components/EmojiView.java"
-          edit(E, r"delegate\.onGifSelected\(view, gifSearchAdapter\.results\.get\(position\), gifSearchAdapter\.lastSearchImageString, gifSearchAdapter\.bot, true, 0, 0\);",
-               lambda m: """TLRPC.BotInlineResult picked = gifSearchAdapter.results.get(position);
-                                  if (picked instanceof org.telegram.messenger.meow.LocalGif) {
-                                      org.telegram.messenger.meow.GifVault.get(currentAccount).resolve(((org.telegram.messenger.meow.LocalGif) picked).gifId,
-                                              (document, parent) -> delegate.onGifSelected(null, document, null, parent, true, 0, 0));
-                                  } else {
-                                      """ + m.group(0) + """
-                                  }""")
-          edit(E, r"public void sendGif\(Object gif, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod\) \{",
-               lambda m: m.group(0) + """
-                      if (gif instanceof org.telegram.messenger.meow.LocalGif) {
-                          org.telegram.messenger.meow.GifVault.get(currentAccount).resolve(((org.telegram.messenger.meow.LocalGif) gif).gifId,
-                                  (document, fresh) -> delegate.onGifSelected(null, document, null, fresh, notify, scheduleDate, scheduleRepeatPeriod));
-                          return;
-                      }""")
-          edit(E, r"^([ \t]*)lastSearchIsEmoji = isEmoji;$", lambda m: m.group(0) + "\n" + m.group(1) + "meowAddLocal(query, offset, isEmoji);")
-          edit(E, r"^([ \t]*)gifSearchField\.showProgress\(false\);$", lambda m: m.group(0) + "\n" + m.group(1) + "meowAddLocal(query, offset, isEmoji);")
-          edit(E, r"^([ \t]*)@MainThread\s+private void processResponse\(final String query", lambda m: m.group(1) + """private void meowAddLocal(String query, String offset, boolean isEmoji) {
-                      if (withRecent || isEmoji || !TextUtils.isEmpty(offset) || TextUtils.isEmpty(query)) return;
-                      ArrayList<org.telegram.messenger.meow.LocalGif> local = org.telegram.messenger.meow.GifVault.get(currentAccount).find(query, this::notifyDataSetChanged);
-                      if (local.isEmpty()) return;
-                      results.clear();
-                      resultsMap.clear();
-                      for (org.telegram.messenger.meow.LocalGif gif : local) {
-                          results.add(gif);
-                          resultsMap.put(gif.id, gif);
-                      }
-                      if (gifGridView.getAdapter() != this) {
-                          gifGridView.setAdapter(this);
-                      }
-                      notifyDataSetChanged();
+
+
+          def rep(old, new, count=1, path=E):
+              s = open(path, encoding="utf-8").read()
+              n = s.count(old)
+              if n != count:
+                  raise SystemExit("Patch failed (%d of %d): %s  %s" % (n, count, path, old[:80]))
+              open(path, "w", encoding="utf-8").write(s.replace(old, new))
+
+
+          # constants and fields
+          rep("    private final static int TAB_STICKERS = 2;\n",
+              "    private final static int TAB_STICKERS = 2;\n"
+              "    private final static int TAB_VAULT = 3;\n"
+              "    private FrameLayout vaultContainer;\n"
+              "    private MeowVaultGrid vaultGridView;\n"
+              "    private SearchField vaultSearchField;\n")
+          rep("@IntDef({Type.STICKERS, Type.EMOJIS, Type.GIFS})", "@IntDef({Type.STICKERS, Type.EMOJIS, Type.GIFS, Type.VAULT})")
+          rep("        int GIFS = 2;\n", "        int GIFS = 2;\n        int VAULT = 3;\n")
+          rep("tabsMinusDy = new int[3];", "tabsMinusDy = new int[4];")
+          rep("tabsYAnimators = new ObjectAnimator[3];", "tabsYAnimators = new ObjectAnimator[4];")
+
+          # build the page (after stickers, so it is page 3)
+          rep("""        currentTabs.clear();
+                  currentTabs.addAll(allTabs);
+
+                  pager = new ViewPager(context) {""", """        if (needStickers && needGif) {
+                      meowCreateVault(context);
                   }
 
-          """ + m.group(0))
+                  currentTabs.clear();
+                  currentTabs.addAll(allTabs);
+
+                  pager = new ViewPager(context) {""")
+
+          rep("""            }  if (allTabs.get(i).type == TAB_STICKERS && allowStickers) {
+                          currentTabs.add(allTabs.get(i));
+                      }
+          """, """            }  if (allTabs.get(i).type == TAB_STICKERS && allowStickers) {
+                          currentTabs.add(allTabs.get(i));
+                      }
+                      if (allTabs.get(i).type == TAB_VAULT && allowEmoji && allowStickers && allowGifs) {
+                          currentTabs.add(allTabs.get(i));
+                      }
+          """)
+
+          rep("""    private void openPremiumAnimatedEmojiFeature() {""", """    private void meowCreateVault(Context context) {
+                  vaultContainer = new FrameLayout(context) {
+                      @Override
+                      protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                          if (child == vaultGridView) {
+                              canvas.save();
+                              canvas.clipRect(0, vaultSearchField.getY() + vaultSearchField.getMeasuredHeight(), getMeasuredWidth(), getMeasuredHeight());
+                              boolean result = super.drawChild(canvas, child, drawingTime);
+                              canvas.restore();
+                              return result;
+                          }
+                          return super.drawChild(canvas, child, drawingTime);
+                      }
+                  };
+                  Tab tab = new Tab();
+                  tab.type = TAB_VAULT;
+                  tab.view = vaultContainer;
+                  allTabs.add(tab);
+
+                  final RecyclerListView.OnItemClickListener[] click = new RecyclerListView.OnItemClickListener[1];
+                  vaultGridView = new MeowVaultGrid(context, currentAccount, resourcesProvider) {
+                      @Override
+                      public boolean onInterceptTouchEvent(MotionEvent event) {
+                          boolean result = ContentPreviewViewer.getInstance().onInterceptTouchEvent(event, this, 0, contentPreviewViewerDelegate, resourcesProvider);
+                          return super.onInterceptTouchEvent(event) || result;
+                      }
+                  };
+                  click[0] = (view, position) -> {
+                      TLRPC.Document document = vaultGridView.documentAt(position);
+                      if (delegate != null && document != null) {
+                          meowResolve(document, (fresh, parent) -> delegate.onGifSelected(null, fresh, null, parent, true, 0, 0));
+                      }
+                  };
+                  vaultGridView.setOnItemClickListener(click[0]);
+                  vaultGridView.setOnTouchListener((v, event) -> ContentPreviewViewer.getInstance().onTouch(event, vaultGridView, 0, click[0], contentPreviewViewerDelegate, resourcesProvider));
+                  vaultGridView.setOnScrollListener(new TypedScrollListener(Type.VAULT));
+                  vaultGridView.setPadding(0, searchFieldHeight, 0, AndroidUtilities.dp(44) + bottomInset);
+                  glassEngine.addScrolledView(vaultGridView);
+                  vaultContainer.addView(vaultGridView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+                  TextView empty = new TextView(context);
+                  empty.setText("چیزی در VAULT نیست");
+                  empty.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                  empty.setGravity(Gravity.CENTER);
+                  empty.setTextColor(getThemedColor(Theme.key_chat_emojiPanelEmptyText));
+                  vaultContainer.addView(empty, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+                  vaultGridView.setEmptyView(empty);
+
+                  vaultSearchField = new SearchField(context, 3) {
+                      @Override
+                      public void setTranslationY(float translationY) {
+                          if (getTranslationY() != translationY) {
+                              super.setTranslationY(translationY);
+                              vaultContainer.invalidate();
+                          }
+                      }
+                  };
+                  vaultContainer.addView(vaultSearchField, new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, searchFieldHeight + AndroidUtilities.getShadowHeight()));
+                  vaultGridView.reload();
+              }
+
+              private void meowResolve(TLRPC.Document document, org.telegram.messenger.meow.GifVault.Resolved callback) {
+                  org.telegram.messenger.meow.GifVault.get(currentAccount).resolve(document.id, callback);
+              }
+
+              private boolean meowIsVaultPage() {
+                  return vaultContainer != null && pager != null && pager.getCurrentItem() == 3;
+              }
+
+              private void openPremiumAnimatedEmojiFeature() {""")
+
+          # search field: type 3 looks like the GIF one, without the @gif emoji categories
+          rep("""            if (type == 2) {
+                          addView(box,""", """            if (type >= 2) {
+                          addView(box,""")
+          rep("if (type != 1 || allowAnimatedEmoji && UserConfig", "if (type != 3 && (type != 1 || allowAnimatedEmoji && UserConfig")
+          rep("getInstance(UserConfig.selectedAccount).isPremium()) {\n                categoriesListView = new StickerCategoriesListView",
+              "getInstance(UserConfig.selectedAccount).isPremium())) {\n                categoriesListView = new StickerCategoriesListView")
+          rep("""            } else if (type == 2) {
+                          gifSearchAdapter.search(text, delay);
+                      }""", """            } else if (type == 2) {
+                          gifSearchAdapter.search(text, delay);
+                      } else if (type == 3 && vaultGridView != null) {
+                          vaultGridView.search(text);
+                      }""")
+          rep("""                case Type.GIFS:
+                              checkGifSearchFieldScroll(false);
+                              break;
+          """, """                case Type.GIFS:
+                              checkGifSearchFieldScroll(false);
+                              break;
+                          case Type.VAULT:
+                              vaultSearchField.showShadow(true, true);
+                              break;
+          """)
+
+          # getters and tab-strip animations (VAULT has no top tab strip)
+          rep("""            case Type.GIFS:
+                          return gifTabs;
+          """, """            case Type.GIFS:
+                          return gifTabs;
+                      case Type.VAULT:
+                          return null;
+          """)
+          rep("""            case Type.GIFS:
+                          return gifGridView;
+          """, """            case Type.GIFS:
+                          return gifGridView;
+                      case Type.VAULT:
+                          return vaultGridView;
+          """)
+          rep("""            case Type.GIFS:
+                          return gifLayoutManager;
+          """, """            case Type.GIFS:
+                          return gifLayoutManager;
+                      case Type.VAULT:
+                          return vaultGridView == null ? null : vaultGridView.manager();
+          """)
+          rep("""            case Type.GIFS:
+                          return gifSearchField;
+          """, """            case Type.GIFS:
+                          return gifSearchField;
+                      case Type.VAULT:
+                          return vaultSearchField;
+          """)
+          rep("""    private void checkTabsY(@Type int type, int dy) {
+          """, """    private void checkTabsY(@Type int type, int dy) {
+                  if (type == Type.VAULT) return;
+          """)
+          rep("""    private void resetTabsY(@Type int type) {
+          """, """    private void resetTabsY(@Type int type) {
+                  if (type == Type.VAULT) return;
+          """)
+          rep("""    private void animateTabsY(@Type int type) {
+          """, """    private void animateTabsY(@Type int type) {
+                  if (type == Type.VAULT) return;
+          """)
+
+          # pager behaviour
+          rep("startStopVisibleGifs(item == 1);", "startStopVisibleGifs(item == 1 || item == 3);")
+          rep("""                    } else if (item == 1) {
+                                  gifGridView.smoothScrollToPosition(0);
+                              } else {""", """                    } else if (item == 1) {
+                                  gifGridView.smoothScrollToPosition(0);
+                              } else if (item == 3) {
+                                  vaultGridView.smoothScrollToPosition(0);
+                              } else {""")
+          rep("""                    } else if (p == 1) {
+                                  currentField = gifSearchField;
+                              } else {""", """                    } else if (p == 1) {
+                                  currentField = gifSearchField;
+                              } else if (p == 3) {
+                                  currentField = vaultSearchField;
+                              } else {""")
+          rep("""                    for (int a = 0; a < 3; a++) {
+                                  SearchField field;
+                                  if (a == 0) {
+                                      field = emojiSearchField;
+                                  } else if (a == 1) {
+                                      field = gifSearchField;
+                                  } else {""", """                    for (int a = 0; a < 4; a++) {
+                                  SearchField field;
+                                  if (a == 0) {
+                                      field = emojiSearchField;
+                                  } else if (a == 1) {
+                                      field = gifSearchField;
+                                  } else if (a == 3) {
+                                      field = vaultSearchField;
+                                  } else {""")
+          rep("startStopVisibleGifs((position == 0 && positionOffset > 0) || position == 1);",
+              "startStopVisibleGifs((position == 0 && positionOffset > 0) || position == 1 || position == 3 || position == 2 && positionOffset > 0);")
+          rep("""                        } else if (position == 1) {
+                                      if (gifSearchField != null) {
+                                          gifSearchField.searchEditText.requestFocus();
+                                      }
+                                  } else {""", """                        } else if (position == 1) {
+                                      if (gifSearchField != null) {
+                                          gifSearchField.searchEditText.requestFocus();
+                                      }
+                                  } else if (position == 3) {
+                                      vaultSearchField.searchEditText.requestFocus();
+                                  } else {""")
+          rep("""                } else if (currentItem == 1) {
+                              currentField = gifSearchField;
+                          } else {""", """                } else if (currentItem == 1) {
+                              currentField = gifSearchField;
+                          } else if (currentItem == 3) {
+                              currentField = vaultSearchField;
+                          } else {""")
+
+          # which grids are visible while swiping
+          rep("""            if (stickersTabContainer != null) {
+                          stickersTabContainer.setVisibility(View.GONE);
+                      }
+                  } else if (position == 1) {""", """            if (stickersTabContainer != null) {
+                          stickersTabContainer.setVisibility(View.GONE);
+                      }
+                      meowShowVault(false);
+                  } else if (position == 1) {
+                      meowShowVault(false);""")
+          rep("""        } else if (position == 2) {
+                      emojiGridView.setVisibility(View.GONE);
+                      gifGridView.setVisibility(View.GONE);
+                      gifTabs.setVisibility(View.GONE);
+                      stickersGridView.setVisibility(View.VISIBLE);
+                      if (stickersTabContainer != null) {
+                          stickersTabContainer.setVisibility(View.VISIBLE);
+                      }
+                  }
+              }""", """        } else if (position == 2) {
+                      emojiGridView.setVisibility(View.GONE);
+                      gifGridView.setVisibility(View.GONE);
+                      gifTabs.setVisibility(View.GONE);
+                      stickersGridView.setVisibility(View.VISIBLE);
+                      if (stickersTabContainer != null) {
+                          stickersTabContainer.setVisibility(View.VISIBLE);
+                      }
+                      meowShowVault(positionOffset != 0);
+                  } else if (position == 3) {
+                      emojiGridView.setVisibility(View.GONE);
+                      gifGridView.setVisibility(View.GONE);
+                      gifTabs.setVisibility(View.GONE);
+                      stickersGridView.setVisibility(View.GONE);
+                      if (stickersTabContainer != null) {
+                          stickersTabContainer.setVisibility(View.GONE);
+                      }
+                      meowShowVault(true);
+                  }
+              }
+
+              private boolean meowVaultShown;
+
+              private void meowShowVault(boolean show) {
+                  if (vaultGridView == null || meowVaultShown == show) return;
+                  meowVaultShown = show;
+                  // Read the list again each time the page comes into view, so new GIFs appear.
+                  if (show) vaultGridView.reload();
+              }""")
+
+          # tab title
+          rep("""                case 2:
+                              return getString(R.string.AccDescrStickers);
+                      }""", """                case 2:
+                              return getString(R.string.AccDescrStickers);
+                          case 3:
+                              return "VAULT";
+                      }""")
+          rep("return AndroidUtilities.dp(position == 1 ? 12 : 18);",
+              "return AndroidUtilities.dp(currentTabs.size() > 3 ? 10 : position == 1 ? 12 : 18);")
+          rep("""            if ((position == 1 || position == 2) && stickersBanned) {
+                          showStickerBanHint(true, false, position == 1);""", """            if ((position == 1 || position == 2 || position == 3) && stickersBanned) {
+                          showStickerBanHint(true, false, position != 2);""")
+          rep("""        View view = typeTabs.getTab(stickersBanned ? 2 : 0);""", """        View vaultTab = typeTabs.getTab(3);
+                  if (vaultTab != null) {
+                      vaultTab.setAlpha(stickersBanned && currentChatId != 0 ? 0.15f : 1.0f);
+                  }
+                  View view = typeTabs.getTab(stickersBanned ? 2 : 0);""")
+
+          # remember the last page
+          rep("""        } else if (currentItem == 1) {
+                      newPage = 2;
+                  } else {""", """        } else if (currentItem == 1) {
+                      newPage = 2;
+                  } else if (currentItem == 3) {
+                      newPage = 3;
+                  } else {""")
+          rep("""        if (currentPage == 0 && emojiBanned) {
+                      currentPage = 1;
+                  }""", """        if (currentPage == 0 && emojiBanned) {
+                      currentPage = 1;
+                  }
+                  if (currentPage == 3 && (currentTabs.size() < 4 || stickersBanned)) {
+                      currentPage = 0;
+                  }""")
+          rep("""        } else if (currentPage == 2) {
+                      showBackspaceButton(false, false);""", """        } else if (currentPage == 3) {
+                      showBackspaceButton(false, false);
+                      showStickerSettingsButton(false, false);
+                      if (pager.getCurrentItem() != 3) {
+                          pager.setCurrentItem(3, false);
+                      }
+                      vaultGridView.reload();
+                  } else if (currentPage == 2) {
+                      showBackspaceButton(false, false);""")
+          rep("""            } else if (currentPage == 2) {
+                          if (stickersGridAdapter != null) {""", """            } else if (currentPage == 3) {
+                          if (vaultGridView != null) {
+                              vaultGridView.reload();
+                          }
+                      } else if (currentPage == 2) {
+                          if (stickersGridAdapter != null) {""")
+
+          # animation of GIF cells
+          rep("""    private void startStopVisibleGifs(boolean start) {
+                  if (gifGridView == null) {
+                      return;
+                  }
+                  int count = gifGridView.getChildCount();
+                  for (int a = 0; a < count; a++) {
+                      View child = gifGridView.getChildAt(a);""", """    private void startStopVisibleGifs(boolean start) {
+                  meowStartStop(gifGridView, start);
+                  meowStartStop(vaultGridView, start);
+              }
+
+              private void meowStartStop(RecyclerListView list, boolean start) {
+                  if (list == null) {
+                      return;
+                  }
+                  int count = list.getChildCount();
+                  for (int a = 0; a < count; a++) {
+                      View child = list.getChildAt(a);""")
+
+          # search open / close: same motion as the GIF page
+          rep("""    public void showSearchField(boolean show) {
+                  for (int a = 0; a < 3; a++) {
+                      final GridLayoutManager layoutManager = getLayoutManagerForType(a);""", """    public void showSearchField(boolean show) {
+                  for (int a = 0; a < 4; a++) {
+                      final GridLayoutManager layoutManager = getLayoutManagerForType(a);
+                      if (layoutManager == null) continue;""")
+          rep("""        if (emojiSearchField != null) {
+                      emojiSearchField.hideKeyboard();
+                  }""", """        if (emojiSearchField != null) {
+                      emojiSearchField.hideKeyboard();
+                  }
+                  if (vaultSearchField != null) {
+                      vaultSearchField.hideKeyboard();
+                  }""")
+          rep("""        firstEmojiAttach = false;
+                  for (int a = 0; a < 3; a++) {""", """        firstEmojiAttach = false;
+                  for (int a = 0; a < 4; a++) {""")
+          rep("""                layoutManager = gifLayoutManager;
+                      } else {
+                          currentField = stickersSearchField;
+                          gridView = stickersGridView;
+                          tabStrip = stickersTab;
+                          layoutManager = stickersLayoutManager;
+                      }
+                      if (currentField == null) {""", """                layoutManager = gifLayoutManager;
+                      } else if (a == 3) {
+                          currentField = vaultSearchField;
+                          gridView = vaultGridView;
+                          tabStrip = null;
+                          layoutManager = vaultGridView == null ? null : vaultGridView.manager();
+                      } else {
+                          currentField = stickersSearchField;
+                          gridView = stickersGridView;
+                          tabStrip = stickersTab;
+                          layoutManager = stickersLayoutManager;
+                      }
+                      if (currentField == null) {""")
+          rep("ObjectAnimator.ofFloat(gridView, View.TRANSLATION_Y, a == 2 ? 0 : -AndroidUtilities.dp(36)),",
+              "ObjectAnimator.ofFloat(gridView, View.TRANSLATION_Y, a >= 2 ? 0 : -AndroidUtilities.dp(36)),")
+          rep("""                            } else if (gridView == gifGridView) {
+                                          gridView.setPadding(0, searchFieldHeight, 0, bottomInset);
+                                      }""", """                            } else if (gridView == gifGridView || gridView == vaultGridView) {
+                                          gridView.setPadding(0, searchFieldHeight, 0, bottomInset);
+                                      }""")
+          rep("""                } else if (gridView == gifGridView) {
+                              gridView.setPadding(0, searchFieldHeight, 0, bottomInset);
+                          }
+                          if (gridView == gifGridView) {""", """                } else if (gridView == gifGridView || gridView == vaultGridView) {
+                              gridView.setPadding(0, searchFieldHeight, 0, bottomInset);
+                          }
+                          if (gridView == gifGridView) {""")
+          rep("""        for (int a = 0; a < 3; a++) {
+                      SearchField currentField;
+                      RecyclerListView gridView;
+                      GridLayoutManager layoutManager;
+                      View tabStrip;
+          """, """        for (int a = 0; a < 4; a++) {
+                      SearchField currentField;
+                      RecyclerListView gridView;
+                      GridLayoutManager layoutManager;
+                      View tabStrip;
+          """)
+          rep("""                tabStrip = gifTabs;
+                      } else {
+                          currentField = stickersSearchField;""", """                tabStrip = gifTabs;
+                      } else if (a == 3) {
+                          currentField = vaultSearchField;
+                          gridView = vaultGridView;
+                          layoutManager = vaultGridView == null ? null : vaultGridView.manager();
+                          tabStrip = null;
+                      } else {
+                          currentField = stickersSearchField;""")
+          rep("""                            } else if (gridView == gifGridView) {
+                                          gridView.setPadding(0, searchFieldHeight, 0, AndroidUtilities.dp(44) + bottomInset);""",
+              """                            } else if (gridView == gifGridView || gridView == vaultGridView) {
+                                          gridView.setPadding(0, searchFieldHeight, 0, AndroidUtilities.dp(44) + bottomInset);""")
+          rep("if (currentField != gifSearchField) {", "if (currentField != gifSearchField && currentField != vaultSearchField) {")
+          rep("""                } else if (gridView == gifGridView) {
+                              gridView.setPadding(0, AndroidUtilities.dp(36 + 4), 0, AndroidUtilities.dp(44) + bottomInset);""",
+              """                } else if (gridView == vaultGridView) {
+                              gridView.setPadding(0, searchFieldHeight, 0, AndroidUtilities.dp(44) + bottomInset);
+                          } else if (gridView == gifGridView) {
+                              gridView.setPadding(0, AndroidUtilities.dp(36 + 4), 0, AndroidUtilities.dp(44) + bottomInset);""")
+
+          # colours, enabled state, insets, blur
+          rep("""        for (int a = 0; a < 3; a++) {
+                      SearchField searchField;
+                      if (a == 0) {
+                          searchField = stickersSearchField;
+                      } else if (a == 1) {
+                          searchField = emojiSearchField;
+                      } else {""", """        for (int a = 0; a < 4; a++) {
+                      SearchField searchField;
+                      if (a == 0) {
+                          searchField = stickersSearchField;
+                      } else if (a == 1) {
+                          searchField = emojiSearchField;
+                      } else if (a == 3) {
+                          searchField = vaultSearchField;
+                      } else {""")
+          rep("""            gifSearchField.searchEditText.setEnabled(enabled);
+                  }""", """            gifSearchField.searchEditText.setEnabled(enabled);
+                  }
+                  if (vaultSearchField != null) {
+                      vaultSearchField.searchEditText.setEnabled(enabled);
+                  }""")
+          rep("""            applyBottomInsetAsPadding(gifGridView, AndroidUtilities.dp(44) + bottomInset);""",
+              """            applyBottomInsetAsPadding(gifGridView, AndroidUtilities.dp(44) + bottomInset);
+                      applyBottomInsetAsPadding(vaultGridView, AndroidUtilities.dp(44) + bottomInset);""")
+          rep("""            Blur3Utils.captureRelativeParent(gifGridView, canvas, position, gifGridView, EmojiView.this);""",
+              """            Blur3Utils.captureRelativeParent(gifGridView, canvas, position, gifGridView, EmojiView.this);
+                      if (vaultGridView != null) {
+                          Blur3Utils.captureRelativeParent(vaultGridView, canvas, position, vaultGridView, EmojiView.this);
+                      }""")
+
+          # long-press menu (send, silent, schedule, caption) on a VAULT GIF
+          rep("""        public void sendGif(Object gif, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+          """, """        public void sendGif(Object gif, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+                      if (meowIsVaultPage() && gif instanceof TLRPC.Document) {
+                          meowResolve((TLRPC.Document) gif, (document, fresh) -> delegate.onGifSelected(null, document, null, fresh, notify, scheduleDate, scheduleRepeatPeriod));
+                          return;
+                      }
+          """)
+          rep("""        public void addCaptionToGif(Object gif, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+          """, """        public void addCaptionToGif(Object gif, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+                      if (meowIsVaultPage() && gif instanceof TLRPC.Document) {
+                          meowResolve((TLRPC.Document) gif, (document, fresh) -> delegate.onGifSelectedForAddCaption(null, document, null, fresh, notify, scheduleDate, scheduleRepeatPeriod));
+                          return;
+                      }
+          """)
+
+          # the chat input treats VAULT like the GIF / sticker pages
+          rep("stickersTabOpen = curPage == 1 || curPage == 2;", "stickersTabOpen = curPage == 1 || curPage == 2 || curPage == 3;",
+              path=J + "/ui/Components/ChatActivityEnterView.java")
 
           g = "TMessagesProj/build.gradle"
           edit(g, r"^dependencies \{", lambda m: m.group(0) + "\n    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.8.0'")
