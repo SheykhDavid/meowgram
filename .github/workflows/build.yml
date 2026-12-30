@@ -136,6 +136,777 @@ jobs:
           PY
           python3 /tmp/brand.py
 
+      - name: Show Meowgram instead of the Telegram logo
+        run: |
+          R=TMessagesProj/src/main/res/drawable
+          mkdir -p $R
+          cat > $R/meow_wordmark.xml <<'XML'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="90dp" android:height="22dp"
+              android:viewportWidth="90" android:viewportHeight="22">
+            <path android:fillColor="#FFFFFF" android:pathData="M7.66 13.09 11.24 3.56H14.04V16H11.89V11.9L12.09 6.43L8.43 16H6.88L3.21 6.42L3.43 11.9V16H1.27V3.56H4.07ZM24.02 14.43Q23.58 15.08 22.71 15.62Q21.84 16.17 20.46 16.17Q18.4 16.17 17.22 14.89Q16.04 13.61 16.04 11.7V11.35Q16.04 9.16 17.25 7.87Q18.46 6.58 20.22 6.58Q22.23 6.58 23.2 7.87Q24.17 9.15 24.17 11.15V12.03H18.13Q18.22 13.09 18.85 13.8Q19.49 14.5 20.58 14.5Q22.01 14.5 22.9 13.36ZM20.22 8.25Q19.36 8.25 18.84 8.85Q18.32 9.45 18.17 10.51H22.11V10.35Q22.07 9.54 21.66 8.89Q21.25 8.25 20.22 8.25ZM25.4 11.29Q25.4 9.28 26.53 7.93Q27.67 6.58 29.69 6.58Q31.69 6.58 32.83 7.9Q33.96 9.22 33.99 11.18V11.47Q33.99 13.49 32.86 14.83Q31.73 16.17 29.7 16.17Q27.67 16.17 26.53 14.83Q25.4 13.49 25.4 11.47ZM27.46 11.47Q27.46 12.72 28 13.61Q28.53 14.5 29.7 14.5Q30.85 14.5 31.38 13.61Q31.92 12.72 31.92 11.47V11.29Q31.92 10.07 31.38 9.16Q30.85 8.25 29.69 8.25Q28.53 8.25 28 9.16Q27.46 10.07 27.46 11.29ZM47.36 6.75 44.84 16H43.13L41.14 9.66L39.2 16H37.5L34.97 6.75H36.99L38.49 13.06L40.37 6.75H41.95L43.87 13.15L45.34 6.75ZM52.35 19.64Q51.59 19.64 50.54 19.29Q49.5 18.95 48.89 18.11L49.87 16.87Q50.84 18.01 52.23 18.01Q53.26 18.01 53.86 17.44Q54.47 16.87 54.47 15.79V15.16Q53.56 16.17 52.07 16.17Q50.38 16.17 49.39 14.85Q48.4 13.53 48.38 11.55V11.3Q48.38 9.19 49.38 7.89Q50.37 6.58 52.09 6.58Q53.68 6.58 54.58 7.67L54.66 6.75H56.54V15.74Q56.54 17.61 55.38 18.63Q54.21 19.64 52.35 19.64ZM50.46 11.48Q50.46 12.72 50.97 13.59Q51.48 14.47 52.6 14.47Q53.88 14.47 54.47 13.38V9.33Q53.89 8.28 52.62 8.28Q51.49 8.28 50.97 9.16Q50.46 10.05 50.46 11.3ZM62.67 8.58Q61.22 8.58 60.74 9.68V16H58.67V6.75H60.65L60.7 7.8Q61.44 6.58 62.79 6.58Q63.21 6.58 63.52 6.69L63.51 8.65Q63.08 8.58 62.67 8.58ZM70.35 16Q70.2 15.68 70.11 15.13Q69.13 16.17 67.68 16.17Q66.29 16.17 65.41 15.38Q64.53 14.58 64.53 13.4Q64.53 11.92 65.63 11.14Q66.74 10.35 68.74 10.35H70.04V9.75Q70.04 9.02 69.64 8.59Q69.23 8.16 68.42 8.16Q67.68 8.16 67.24 8.52Q66.8 8.89 66.8 9.42H64.73Q64.73 8.33 65.76 7.46Q66.79 6.58 68.54 6.58Q70.09 6.58 71.11 7.38Q72.12 8.17 72.12 9.76V13.86Q72.12 15.11 72.47 15.85V16ZM70.04 13.39V11.65H68.78Q66.6 11.7 66.6 13.2Q66.6 13.75 66.98 14.13Q67.35 14.5 68.07 14.5Q68.79 14.5 69.31 14.16Q69.83 13.81 70.04 13.39ZM78.14 8.28Q76.89 8.28 76.37 9.3V16H74.3V6.75H76.25L76.31 7.72Q77.29 6.58 78.98 6.58Q80.82 6.58 81.51 7.99Q82.53 6.58 84.36 6.58Q85.77 6.58 86.58 7.37Q87.39 8.16 87.4 9.97V16H85.32V10Q85.32 8.98 84.87 8.63Q84.42 8.28 83.65 8.28Q82.95 8.28 82.5 8.66Q82.05 9.04 81.88 9.66V16H79.8V10.02Q79.8 9.04 79.36 8.66Q78.91 8.28 78.14 8.28Z"/>
+          </vector>
+          XML
+          U=TMessagesProj/src/main/java/org/telegram/ui
+          for F in $U/DialogsActivity.java $U/Stories/DialogStoriesCell.java $U/IntroActivity.java; do
+            grep -qE 'R\.drawable\.telegram_logo(_2)?\b' "$F" || { echo "Logo not found in $F"; exit 1; }
+            sed -i -E 's/R\.drawable\.telegram_logo(_2)?\b/R.drawable.meow_wordmark/g' "$F"
+          done
+
+      - name: Add GIF vault
+        run: |
+          M=TMessagesProj/src/main/java/org/telegram
+          mkdir -p $M/messenger/meow TMessagesProj/src/main/assets/tessdata
+          cat > $M/messenger/meow/GifVault.java <<'JAVA1'
+          package org.telegram.messenger.meow;
+
+          import android.content.ContentValues;
+          import android.database.Cursor;
+          import android.database.sqlite.SQLiteDatabase;
+          import android.graphics.Bitmap;
+          import android.media.MediaMetadataRetriever;
+
+          import com.googlecode.tesseract.android.TessBaseAPI;
+
+          import org.telegram.messenger.*;
+          import org.telegram.tgnet.ConnectionsManager;
+          import org.telegram.tgnet.SerializedData;
+          import org.telegram.tgnet.TLObject;
+          import org.telegram.tgnet.TLRPC;
+
+          import java.io.*;
+          import java.util.ArrayList;
+          import java.util.concurrent.*;
+
+          /** Local, unlimited GIF library with caption and OCR search. */
+          public class GifVault {
+
+              public static class Gif {
+                  public long id, dialogId;
+                  public int msgId;
+                  public byte[] data;
+                  public String path, thumb;
+
+                  public TLRPC.Document document() {
+                      SerializedData in = new SerializedData(data);
+                      return TLRPC.Document.TLdeserialize(in, in.readInt32(false), false);
+                  }
+              }
+
+              private static final GifVault[] instances = new GifVault[UserConfig.MAX_ACCOUNT_COUNT];
+
+              public static synchronized GifVault get(int account) {
+                  if (instances[account] == null) instances[account] = new GifVault(account);
+                  return instances[account];
+              }
+
+              private final int account;
+              private final SQLiteDatabase db;
+              private final File dir;
+              private final ExecutorService sync = Executors.newSingleThreadExecutor();
+              private final ExecutorService worker = Executors.newSingleThreadExecutor();
+              private volatile boolean working;
+              public volatile String status = "";
+              public volatile Runnable listener;
+
+              private GifVault(int account) {
+                  this.account = account;
+                  long userId = UserConfig.getInstance(account).getClientUserId();
+                  dir = new File(ApplicationLoader.applicationContext.getFilesDir(), "meow_gifs/" + userId);
+                  dir.mkdirs();
+                  db = SQLiteDatabase.openOrCreateDatabase(new File(dir, "vault.db"), null);
+                  db.execSQL("CREATE TABLE IF NOT EXISTS gifs(id INTEGER PRIMARY KEY, data BLOB, caption TEXT, ocr TEXT, path TEXT, thumb TEXT, dialog INTEGER, msg INTEGER, done INTEGER DEFAULT 0, freed INTEGER DEFAULT 0)");
+                  db.execSQL("CREATE TABLE IF NOT EXISTS sources(dialog INTEGER PRIMARY KEY, title TEXT, last INTEGER DEFAULT 0)");
+              }
+
+              private void changed(String s) {
+                  status = s;
+                  Runnable r = listener;
+                  if (r != null) AndroidUtilities.runOnUIThread(r);
+              }
+
+              public static String normalize(String s) {
+                  if (s == null) return "";
+                  return s.replace('\u064a', '\u06cc').replace('\u0643', '\u06a9').replace('\u200c', ' ')
+                          .replaceAll("[\u064b-\u065f\u0640]", "").replaceAll("\\s+", " ").toLowerCase().trim();
+              }
+
+              private void add(TLRPC.Document d, String caption, long dialog, int msg) {
+                  if (d == null || d.id == 0 || !MessageObject.isGifDocument(d)) return;
+                  SerializedData out = new SerializedData(d.getObjectSize());
+                  d.serializeToStream(out);
+                  ContentValues v = new ContentValues();
+                  v.put("id", d.id);
+                  v.put("data", out.toByteArray());
+                  v.put("caption", normalize(caption));
+                  v.put("ocr", "");
+                  v.put("dialog", dialog);
+                  v.put("msg", msg);
+                  db.insertWithOnConflict("gifs", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+              }
+
+              /** Called when the user saves a GIF in Telegram. */
+              public void onSaved(TLRPC.Document d) {
+                  sync.execute(() -> {
+                      add(d, "", 0, 0);
+                      process();
+                  });
+              }
+
+              public void importSaved() {
+                  AndroidUtilities.runOnUIThread(() -> {
+                      MediaDataController.getInstance(account).loadRecents(0, true, true, false);
+                      AndroidUtilities.runOnUIThread(() -> {
+                          ArrayList<TLRPC.Document> list = MediaDataController.getInstance(account).getRecentGifs();
+                          sync.execute(() -> {
+                              for (TLRPC.Document d : list) add(d, "", 0, 0);
+                              process();
+                          });
+                      }, 3000);
+                  });
+              }
+
+              public void addSource(long dialog, String title) {
+                  ContentValues v = new ContentValues();
+                  v.put("dialog", dialog);
+                  v.put("title", title);
+                  db.insertWithOnConflict("sources", null, v, SQLiteDatabase.CONFLICT_IGNORE);
+                  syncAll();
+              }
+
+              public void removeSource(long dialog) {
+                  db.delete("sources", "dialog=" + dialog, null);
+              }
+
+              public ArrayList<long[]> sourceIds() {
+                  ArrayList<long[]> res = new ArrayList<>();
+                  Cursor c = db.rawQuery("SELECT dialog,last FROM sources", null);
+                  while (c.moveToNext()) res.add(new long[]{c.getLong(0), c.getLong(1)});
+                  c.close();
+                  return res;
+              }
+
+              public String sourceTitle(long dialog) {
+                  Cursor c = db.rawQuery("SELECT title FROM sources WHERE dialog=" + dialog, null);
+                  String t = c.moveToFirst() ? c.getString(0) : "";
+                  c.close();
+                  return t;
+              }
+
+              private final ExecutorService quick = Executors.newSingleThreadExecutor();
+
+              public interface Resolved {
+                  void on(TLRPC.Document document, Object parent);
+              }
+
+              /** Results for the chat's GIF search panel. */
+              public ArrayList<LocalGif> find(String text, Runnable primed) {
+                  ArrayList<LocalGif> res = new ArrayList<>();
+                  if (normalize(text).isEmpty()) return res;
+                  for (Gif g : search(text)) {
+                      res.add(new LocalGif(g.id, g.path, g.document()));
+                      if (res.size() == 60) break;
+                  }
+                  quick.execute(() -> {
+                      boolean copied = false;
+                      for (LocalGif g : res) {
+                          copied |= prime(g.document, g.path);
+                      }
+                      if (copied) AndroidUtilities.runOnUIThread(primed);
+                  });
+                  return res;
+              }
+
+              /** Puts the saved file back into Telegram's cache so it can play offline. */
+              public boolean prime(TLRPC.Document d, String path) {
+                  if (path == null) return false;
+                  try {
+                      File source = new File(path);
+                      File target = FileLoader.getInstance(account).getPathToAttach(d, false);
+                      if (target == null || target.exists() || !source.exists()) return false;
+                      return AndroidUtilities.copyFile(source, target);
+                  } catch (Exception e) {
+                      FileLog.e(e);
+                      return false;
+                  }
+              }
+
+              /** Refreshes the file reference before sending. */
+              public void resolve(long id, Resolved callback) {
+                  quick.execute(() -> {
+                      ArrayList<Gif> found = query("id=" + id, null, 1);
+                      if (found.isEmpty()) return;
+                      Object[] parent = new Object[1];
+                      TLRPC.Document d = fresh(found.get(0), parent);
+                      AndroidUtilities.runOnUIThread(() -> callback.on(d, parent[0]));
+                  });
+              }
+
+              private TLObject request(TLObject req, String[] error) {
+                  final TLObject[] res = new TLObject[1];
+                  CountDownLatch latch = new CountDownLatch(1);
+                  ConnectionsManager.getInstance(account).sendRequest(req, (response, err) -> {
+                      res[0] = response;
+                      if (err != null) error[0] = err.text;
+                      latch.countDown();
+                  });
+                  try {
+                      latch.await(60, TimeUnit.SECONDS);
+                  } catch (InterruptedException ignore) {
+                  }
+                  return res[0];
+              }
+
+              public void syncAll() {
+                  sync.execute(() -> {
+                      for (long[] s : sourceIds()) {
+                          try {
+                              syncSource(s[0], (int) s[1]);
+                          } catch (Exception e) {
+                              FileLog.e(e);
+                              changed("خطا: " + e.getMessage());
+                          }
+                      }
+                      process();
+                  });
+              }
+
+              private void syncSource(long dialog, int last) {
+                  int offset = 0, newest = last, count = 0;
+                  while (true) {
+                      TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
+                      req.peer = MessagesController.getInstance(account).getInputPeer(dialog);
+                      req.q = "";
+                      req.filter = new TLRPC.TL_inputMessagesFilterGif();
+                      req.offset_id = offset;
+                      req.min_id = last;
+                      req.limit = 100;
+                      String[] error = new String[1];
+                      TLObject res = request(req, error);
+                      if (!(res instanceof TLRPC.messages_Messages)) {
+                          changed("خطا در خواندن چت: " + error[0]);
+                          return;
+                      }
+                      ArrayList<TLRPC.Message> messages = ((TLRPC.messages_Messages) res).messages;
+                      if (messages.isEmpty()) break;
+                      for (TLRPC.Message m : messages) {
+                          if (offset == 0 || m.id < offset) offset = m.id;
+                          newest = Math.max(newest, m.id);
+                          if (!m.noforwards && m.media != null && m.media.document != null) {
+                              add(m.media.document, m.message, dialog, m.id);
+                              count++;
+                          }
+                      }
+                      changed(sourceTitle(dialog) + ": " + count + " گیف پیدا شد");
+                      try {
+                          Thread.sleep(700);
+                      } catch (InterruptedException e) {
+                          return;
+                      }
+                  }
+                  db.execSQL("UPDATE sources SET last=" + newest + " WHERE dialog=" + dialog);
+              }
+
+              public ArrayList<Gif> search(String query) {
+                  StringBuilder where = new StringBuilder("1");
+                  ArrayList<String> args = new ArrayList<>();
+                  for (String word : normalize(query).split(" ")) {
+                      if (word.isEmpty()) continue;
+                      where.append(" AND (caption || ' ' || ocr) LIKE ?");
+                      args.add("%" + word + "%");
+                  }
+                  return query(where.toString(), args.toArray(new String[0]), 600);
+              }
+
+              private ArrayList<Gif> query(String where, String[] args, int limit) {
+                  ArrayList<Gif> res = new ArrayList<>();
+                  Cursor c = db.rawQuery("SELECT id,data,path,thumb,dialog,msg FROM gifs WHERE " + where + " ORDER BY rowid DESC LIMIT " + limit, args);
+                  while (c.moveToNext()) {
+                      Gif g = new Gif();
+                      g.id = c.getLong(0);
+                      g.data = c.getBlob(1);
+                      g.path = c.getString(2);
+                      g.thumb = c.getString(3);
+                      g.dialogId = c.getLong(4);
+                      g.msgId = c.getInt(5);
+                      res.add(g);
+                  }
+                  c.close();
+                  return res;
+              }
+
+              public int count() {
+                  Cursor c = db.rawQuery("SELECT COUNT(*) FROM gifs", null);
+                  int n = c.moveToFirst() ? c.getInt(0) : 0;
+                  c.close();
+                  return n;
+              }
+
+              /** Gets an up to date document (file references expire). */
+              private TLRPC.Document fresh(Gif g, Object[] parent) {
+                  parent[0] = "gif";
+                  if (g.msgId == 0) {
+                      for (TLRPC.Document d : MediaDataController.getInstance(account).getRecentGifs()) {
+                          if (d.id == g.id) return d;
+                      }
+                      return g.document();
+                  }
+                  MessagesController mc = MessagesController.getInstance(account);
+                  TLObject req;
+                  TLRPC.Chat chat = g.dialogId < 0 ? mc.getChat(-g.dialogId) : null;
+                  if (ChatObject.isChannel(chat)) {
+                      TLRPC.TL_channels_getMessages r = new TLRPC.TL_channels_getMessages();
+                      r.channel = mc.getInputChannel(-g.dialogId);
+                      r.id.add(g.msgId);
+                      req = r;
+                  } else {
+                      TLRPC.TL_messages_getMessages r = new TLRPC.TL_messages_getMessages();
+                      r.id.add(g.msgId);
+                      req = r;
+                  }
+                  TLObject res = request(req, new String[1]);
+                  if (res instanceof TLRPC.messages_Messages) {
+                      for (TLRPC.Message m : ((TLRPC.messages_Messages) res).messages) {
+                          if (m.media != null && m.media.document != null && m.media.document.id == g.id) {
+                              parent[0] = new MessageObject(account, m, false, false);
+                              return m.media.document;
+                          }
+                      }
+                  }
+                  return g.document();
+              }
+
+              private String download(Gif g) throws Exception {
+                  File target = new File(dir, g.id + ".mp4");
+                  if (target.exists() && target.length() > 0) return target.getPath();
+                  Object[] parent = new Object[1];
+                  TLRPC.Document d = fresh(g, parent);
+                  FileLoader loader = FileLoader.getInstance(account);
+                  loader.loadFile(d, parent[0], FileLoader.PRIORITY_LOW, 0);
+                  for (int i = 0; i < 180; i++) {
+                      File f = loader.getPathToAttach(d, false);
+                      if (f == null || !f.exists()) f = loader.getPathToAttach(d, true);
+                      if (f != null && f.exists() && f.length() >= d.size) {
+                          File temp = new File(dir, g.id + ".part");
+                          if (!AndroidUtilities.copyFile(f, temp) || !temp.renameTo(target)) return null;
+                          return target.getPath();
+                      }
+                      Thread.sleep(500);
+                  }
+                  return null;
+              }
+
+              /** Downloads new GIFs, makes thumbnails and reads their text. */
+              public void process() {
+                  if (working) return;
+                  working = true;
+                  worker.execute(() -> {
+                      TessBaseAPI tess = null;
+                      try {
+                          tess = openTess();
+                          ArrayList<Long> failed = new ArrayList<>();
+                          while (true) {
+                              String skip = failed.isEmpty() ? "" : " AND id NOT IN (" + android.text.TextUtils.join(",", failed) + ")";
+                              ArrayList<Gif> next = query("done=0 AND freed=0" + skip, null, 1);
+                              if (next.isEmpty()) break;
+                              Gif g = next.get(0);
+                              try {
+                                  String path = download(g);
+                                  if (path == null) {
+                                      failed.add(g.id);
+                                      continue;
+                                  }
+                                  ContentValues v = new ContentValues();
+                                  v.put("path", path);
+                                  read(path, g.id, tess, v);
+                                  v.put("done", tess != null ? 1 : 0);
+                                  db.update("gifs", v, "id=" + g.id, null);
+                                  if (tess == null) failed.add(g.id);
+                              } catch (Exception e) {
+                                  FileLog.e(e);
+                                  failed.add(g.id);
+                              }
+                              changed("در حال پردازش… باقی‌مانده: " + query("done=0 AND freed=0", null, 100000).size());
+                          }
+                          changed(tess == null ? "OCR راه‌اندازی نشد" : "آماده" + (failed.isEmpty() ? "" : " (ناموفق: " + failed.size() + ")"));
+                      } finally {
+                          if (tess != null) tess.recycle();
+                          working = false;
+                      }
+                  });
+              }
+
+              private TessBaseAPI openTess() {
+                  try {
+                      File base = ApplicationLoader.applicationContext.getFilesDir();
+                      File data = new File(base, "tessdata");
+                      data.mkdirs();
+                      for (String name : new String[]{"fas.traineddata", "eng.traineddata"}) {
+                          File out = new File(data, name);
+                          if (out.length() > 0) continue;
+                          File temp = new File(data, name + ".part");
+                          try (InputStream in = ApplicationLoader.applicationContext.getAssets().open("tessdata/" + name);
+                               OutputStream os = new FileOutputStream(temp)) {
+                              byte[] buf = new byte[65536];
+                              int n;
+                              while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                          }
+                          temp.renameTo(out);
+                      }
+                      TessBaseAPI api = new TessBaseAPI();
+                      if (api.init(base.getAbsolutePath(), "fas+eng")) return api;
+                      api.recycle();
+                  } catch (Throwable e) {
+                      FileLog.e(e);
+                  }
+                  return null;
+              }
+
+              private void read(String path, long id, TessBaseAPI tess, ContentValues v) throws Exception {
+                  MediaMetadataRetriever r = new MediaMetadataRetriever();
+                  try {
+                      r.setDataSource(path);
+                      String len = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                      long us = len == null ? 0 : Long.parseLong(len) * 1000;
+                      StringBuilder text = new StringBuilder();
+                      for (int i = 0; i < 3; i++) {
+                          Bitmap frame = r.getFrameAtTime(us * (2 * i + 1) / 6, MediaMetadataRetriever.OPTION_CLOSEST);
+                          if (frame == null) continue;
+                          Bitmap argb = frame.copy(Bitmap.Config.ARGB_8888, false);
+                          if (i == 1) {
+                              File t = new File(dir, id + ".jpg");
+                              int h = Math.max(1, 240 * argb.getHeight() / argb.getWidth());
+                              try (OutputStream os = new FileOutputStream(t)) {
+                                  Bitmap.createScaledBitmap(argb, 240, h, true).compress(Bitmap.CompressFormat.JPEG, 75, os);
+                              }
+                              v.put("thumb", t.getPath());
+                          }
+                          if (tess != null) {
+                              tess.setImage(argb);
+                              String found = tess.getUTF8Text();
+                              if (found != null && tess.meanConfidence() >= 40) text.append(' ').append(found);
+                          }
+                      }
+                      v.put("ocr", normalize(text.toString()));
+                  } finally {
+                      r.release();
+                  }
+              }
+
+              public void freeSpace(Runnable done) {
+                  worker.execute(() -> {
+                      // Telegram keeps its own copy of each file; delete that too, or little space is freed.
+                      FileLoader loader = FileLoader.getInstance(account);
+                      for (Gif g : query("done=1", null, 1000000)) {
+                          try {
+                              TLRPC.Document d = g.document();
+                              for (boolean cache : new boolean[]{false, true}) {
+                                  File copy = loader.getPathToAttach(d, cache);
+                                  if (copy != null) copy.delete();
+                              }
+                          } catch (Exception e) {
+                              FileLog.e(e);
+                          }
+                      }
+                      File[] files = dir.listFiles();
+                      if (files != null) for (File f : files) if (f.getName().endsWith(".mp4")) f.delete();
+                      db.execSQL("UPDATE gifs SET path=NULL, freed=1 WHERE done=1");
+                      AndroidUtilities.runOnUIThread(done);
+                  });
+              }
+
+              public void send(Gif g, long peer) {
+                  sync.execute(() -> {
+                      Object[] parent = new Object[1];
+                      TLRPC.Document d = fresh(g, parent);
+                      AndroidUtilities.runOnUIThread(() -> {
+                          if (!(d instanceof TLRPC.TL_document)) return;
+                          String path = g.path != null && new File(g.path).exists() ? g.path : null;
+                          SendMessagesHelper.getInstance(account).sendMessage(SendMessagesHelper.SendMessageParams.of(
+                                  (TLRPC.TL_document) d, null, path, peer, null, null, null, null, null, null, true, 0, 0, 0, parent[0], null, false));
+                      });
+                  });
+              }
+          }
+          JAVA1
+          cat > $M/ui/GifVaultActivity.java <<'JAVA2'
+          package org.telegram.ui;
+
+          import android.app.AlertDialog;
+          import android.content.Context;
+          import android.os.Bundle;
+          import android.text.Editable;
+          import android.text.TextWatcher;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.*;
+
+          import org.telegram.messenger.*;
+          import org.telegram.messenger.meow.GifVault;
+          import org.telegram.tgnet.TLRPC;
+          import org.telegram.ui.ActionBar.ActionBar;
+          import org.telegram.ui.ActionBar.BaseFragment;
+          import org.telegram.ui.ActionBar.Theme;
+          import org.telegram.ui.Cells.ContextLinkCell;
+
+          import java.util.ArrayList;
+
+          public class GifVaultActivity extends BaseFragment {
+
+              private GifVault vault;
+              private EditText search;
+              private TextView status;
+              private ArrayList<GifVault.Gif> gifs = new ArrayList<>();
+              private BaseAdapter adapter;
+
+              @Override
+              public View createView(Context context) {
+                  vault = GifVault.get(currentAccount);
+                  actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+                  actionBar.setTitle("مخزن گیف");
+                  actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+                      @Override
+                      public void onItemClick(int id) {
+                          if (id == -1) finishFragment();
+                      }
+                  });
+
+                  LinearLayout root = new LinearLayout(context);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                  int text = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText);
+
+                  search = new EditText(context);
+                  search.setHint("جست‌وجو در متن و کپشن");
+                  search.setSingleLine(true);
+                  search.setTextColor(text);
+                  search.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
+                  search.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                      public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                      public void afterTextChanged(Editable s) { reload(); }
+                  });
+                  root.addView(search, new LinearLayout.LayoutParams(-1, -2));
+
+                  LinearLayout buttons = new LinearLayout(context);
+                  button(buttons, "افزودن چت", this::pickSource);
+                  button(buttons, "چت‌ها", this::showSources);
+                  button(buttons, "به‌روزرسانی", () -> {
+                      vault.importSaved();
+                      vault.syncAll();
+                  });
+                  button(buttons, "خالی کردن فضا", () -> new AlertDialog.Builder(getParentActivity())
+                          .setMessage("فایل گیف‌ها پاک شود؟ فهرست، متن و تصویرهای کوچک می‌مانند.")
+                          .setPositiveButton("پاک کن", (d, w) -> vault.freeSpace(this::reload))
+                          .setNegativeButton("لغو", null).show());
+                  root.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+
+                  status = new TextView(context);
+                  status.setTextColor(text);
+                  status.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+                  root.addView(status);
+
+                  GridView grid = new GridView(context);
+                  grid.setNumColumns(3);
+                  grid.setHorizontalSpacing(AndroidUtilities.dp(2));
+                  grid.setVerticalSpacing(AndroidUtilities.dp(2));
+                  adapter = new BaseAdapter() {
+                      public int getCount() { return gifs.size(); }
+                      public Object getItem(int i) { return gifs.get(i); }
+                      public long getItemId(int i) { return gifs.get(i).id; }
+                      public View getView(int i, View view, ViewGroup parent) {
+                          FrameLayout box = (FrameLayout) view;
+                          if (box == null) {
+                              box = new FrameLayout(context);
+                              box.setLayoutParams(new AbsListView.LayoutParams(-1, AndroidUtilities.dp(120)));
+                              ContextLinkCell created = new ContextLinkCell(context);
+                              created.setCanPreviewGif(true);
+                              box.addView(created, new FrameLayout.LayoutParams(-1, -1));
+                          }
+                          ContextLinkCell cell = (ContextLinkCell) box.getChildAt(0);
+                          GifVault.Gif gif = gifs.get(i);
+                          TLRPC.Document document = gif.document();
+                          vault.prime(document, gif.path);
+                          cell.setGif(document, false);
+                          cell.setClickable(false);
+                          cell.setFocusable(false);
+                          return box;
+                      }
+                  };
+                  grid.setAdapter(adapter);
+                  grid.setOnItemClickListener((p, v, position, id) -> {
+                      GifVault.Gif gif = gifs.get(position);
+                      pickChat(dialog -> vault.send(gif, dialog));
+                  });
+                  root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  fragmentView = root;
+                  vault.listener = this::reload;
+                  vault.importSaved();
+                  vault.syncAll();
+                  reload();
+                  return fragmentView;
+              }
+
+              private void button(LinearLayout row, String title, Runnable action) {
+                  Button b = new Button(row.getContext());
+                  b.setText(title);
+                  b.setTextSize(11);
+                  b.setOnClickListener(v -> action.run());
+                  row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+              }
+
+              private void reload() {
+                  if (search == null) return;
+                  gifs = vault.search(search.getText().toString());
+                  adapter.notifyDataSetChanged();
+                  status.setText("کل: " + vault.count() + "  " + vault.status);
+              }
+
+              private interface Picked {
+                  void on(long dialogId);
+              }
+
+              private void pickChat(Picked picked) {
+                  Bundle args = new Bundle();
+                  args.putBoolean("onlySelect", true);
+                  DialogsActivity dialogs = new DialogsActivity(args);
+                  dialogs.setDelegate((fragment, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
+                      if (!dids.isEmpty()) picked.on(dids.get(0).dialogId);
+                      fragment.finishFragment();
+                      return true;
+                  });
+                  presentFragment(dialogs);
+              }
+
+              private void pickSource() {
+                  pickChat(dialog -> {
+                      MessagesController mc = MessagesController.getInstance(currentAccount);
+                      if (mc.isPeerNoForwards(dialog)) {
+                          Toast.makeText(ApplicationLoader.applicationContext, "ذخیرهٔ محتوا در این چت بسته است", Toast.LENGTH_LONG).show();
+                          return;
+                      }
+                      String title;
+                      if (dialog > 0) {
+                          TLRPC.User user = mc.getUser(dialog);
+                          title = user == null ? "" + dialog : UserObject.getUserName(user);
+                      } else {
+                          TLRPC.Chat chat = mc.getChat(-dialog);
+                          title = chat == null ? "" + dialog : chat.title;
+                      }
+                      vault.addSource(dialog, title);
+                  });
+              }
+
+              private void showSources() {
+                  ArrayList<long[]> sources = vault.sourceIds();
+                  String[] names = new String[sources.size()];
+                  for (int i = 0; i < names.length; i++) names[i] = vault.sourceTitle(sources.get(i)[0]);
+                  new AlertDialog.Builder(getParentActivity())
+                          .setTitle(names.length == 0 ? "هنوز چتی اضافه نشده" : "برای حذف، روی چت بزن")
+                          .setItems(names, (d, i) -> vault.removeSource(sources.get(i)[0]))
+                          .show();
+              }
+
+              @Override
+              public void onFragmentDestroy() {
+                  if (vault != null) vault.listener = null;
+                  super.onFragmentDestroy();
+              }
+          }
+          JAVA2
+          cat > $M/messenger/meow/LocalGif.java <<'JAVA3'
+          package org.telegram.messenger.meow;
+
+          import org.telegram.tgnet.TLRPC;
+
+          /** A vault GIF shown among the chat's GIF search results. */
+          public class LocalGif extends TLRPC.TL_botInlineMediaResult {
+              public long gifId;
+              public String path;
+
+              public LocalGif(long gifId, String path, TLRPC.Document d) {
+                  this.gifId = gifId;
+                  this.path = path;
+                  document = d;
+                  id = "meow" + gifId;
+                  type = "gif";
+                  send_message = new TLRPC.TL_botInlineMessageMediaAuto();
+              }
+          }
+          JAVA3
+          cat > /tmp/gif_patch.py <<'PATCH'
+          import re, os
+          J = "TMessagesProj/src/main/java/org/telegram"
+
+          def edit(path, pattern, repl, count=1):
+              s = open(path, encoding="utf-8").read()
+              s, n = re.subn(pattern, repl, s, count=count, flags=re.M)
+              if not n:
+                  raise SystemExit("Patch failed: %s  %s" % (path, pattern))
+              open(path, "w", encoding="utf-8").write(s)
+
+          p = J + "/ui/SettingsActivity.java"
+          edit(p, r"^([ \t]*)(items\.add\(SettingCell\.Factory\.of\(10, .*)$",
+               lambda m: m.group(1) + m.group(2) + "\n" + m.group(1) + 'items.add(SettingCell.Factory.of(777, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_data, "\u0645\u062e\u0632\u0646 \u06af\u06cc\u0641"));')
+          edit(p, r"switch \(item\.id\) \{", lambda m: m.group(0) + "\n            case 777:\n                presentFragment(new GifVaultActivity());\n                break;")
+
+          edit(J + "/messenger/MediaDataController.java",
+               r"(public void addRecentGif\(TLRPC\.Document document, int date, boolean showReplaceBulletin\) \{\s*if \(document == null\) \{\s*return;\s*\})",
+               lambda m: m.group(1) + "\n        org.telegram.messenger.meow.GifVault.get(currentAccount).onSaved(document);")
+
+          E = J + "/ui/Components/EmojiView.java"
+          edit(E, r"delegate\.onGifSelected\(view, gifSearchAdapter\.results\.get\(position\), gifSearchAdapter\.lastSearchImageString, gifSearchAdapter\.bot, true, 0, 0\);",
+               lambda m: """TLRPC.BotInlineResult picked = gifSearchAdapter.results.get(position);
+                                  if (picked instanceof org.telegram.messenger.meow.LocalGif) {
+                                      org.telegram.messenger.meow.GifVault.get(currentAccount).resolve(((org.telegram.messenger.meow.LocalGif) picked).gifId,
+                                              (document, parent) -> delegate.onGifSelected(null, document, null, parent, true, 0, 0));
+                                  } else {
+                                      """ + m.group(0) + """
+                                  }""")
+          edit(E, r"public void sendGif\(Object gif, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod\) \{",
+               lambda m: m.group(0) + """
+                      if (gif instanceof org.telegram.messenger.meow.LocalGif) {
+                          org.telegram.messenger.meow.GifVault.get(currentAccount).resolve(((org.telegram.messenger.meow.LocalGif) gif).gifId,
+                                  (document, fresh) -> delegate.onGifSelected(null, document, null, fresh, notify, scheduleDate, scheduleRepeatPeriod));
+                          return;
+                      }""")
+          edit(E, r"^([ \t]*)lastSearchIsEmoji = isEmoji;$", lambda m: m.group(0) + "\n" + m.group(1) + "meowAddLocal(query, offset, isEmoji);")
+          edit(E, r"^([ \t]*)gifSearchField\.showProgress\(false\);$", lambda m: m.group(0) + "\n" + m.group(1) + "meowAddLocal(query, offset, isEmoji);")
+          edit(E, r"^([ \t]*)@MainThread\s+private void processResponse\(final String query", lambda m: m.group(1) + """private void meowAddLocal(String query, String offset, boolean isEmoji) {
+                      if (withRecent || isEmoji || !TextUtils.isEmpty(offset) || TextUtils.isEmpty(query)) return;
+                      ArrayList<org.telegram.messenger.meow.LocalGif> local = org.telegram.messenger.meow.GifVault.get(currentAccount).find(query, this::notifyDataSetChanged);
+                      if (local.isEmpty()) return;
+                      results.clear();
+                      resultsMap.clear();
+                      for (org.telegram.messenger.meow.LocalGif gif : local) {
+                          results.add(gif);
+                          resultsMap.put(gif.id, gif);
+                      }
+                      if (gifGridView.getAdapter() != this) {
+                          gifGridView.setAdapter(this);
+                      }
+                      notifyDataSetChanged();
+                  }
+
+          """ + m.group(0))
+
+          g = "TMessagesProj/build.gradle"
+          edit(g, r"^dependencies \{", lambda m: m.group(0) + "\n    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.8.0'")
+          for f in ("build.gradle", g, "TMessagesProj_AppStandalone/build.gradle"):
+              edit(f, r"^repositories \{", lambda m: m.group(0) + "\n    maven { url 'https://jitpack.io' }", 0)
+
+          for root, dirs, files in os.walk("."):
+              for name in files:
+                  if name.startswith("proguard") and name.endswith((".pro", ".txt")):
+                      with open(os.path.join(root, name), "a") as out:
+                          out.write("\n-keep class com.googlecode.tesseract.android.** { *; }\n")
+          PATCH
+          python3 /tmp/gif_patch.py
+          for L in fas eng; do
+            curl -fL --retry 3 -o TMessagesProj/src/main/assets/tessdata/$L.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/$L.traineddata
+          done
+
       - name: Build only for arm64
         run: |
           find . -name build.gradle -path './TMessagesProj*' -exec sed -i -E "s/abiFilters +([\"'][A-Za-z0-9_-]+[\"'](, *)?)+/abiFilters \"arm64-v8a\"/g" {} +
