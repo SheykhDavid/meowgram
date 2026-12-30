@@ -736,7 +736,7 @@ jobs:
                   grid.setAdapter(adapter);
                   grid.setOnItemClickListener((p, v, position, id) -> {
                       GifVault.Gif gif = gifs.get(position);
-                      pickChat(dialog -> vault.send(gif, dialog));
+                      pickChat(true, dialog -> vault.send(gif, dialog));
                   });
                   root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -767,9 +767,11 @@ jobs:
                   void on(long dialogId);
               }
 
-              private void pickChat(Picked picked) {
+              private void pickChat(boolean forSending, Picked picked) {
                   Bundle args = new Bundle();
                   args.putBoolean("onlySelect", true);
+                  // Reading GIFs from a channel does not need permission to post in it.
+                  args.putBoolean("checkCanWrite", forSending);
                   DialogsActivity dialogs = new DialogsActivity(args);
                   dialogs.setDelegate((fragment, dids, message, param, notify, scheduleDate, scheduleRepeatPeriod, topicsFragment) -> {
                       if (!dids.isEmpty()) picked.on(dids.get(0).dialogId);
@@ -780,7 +782,7 @@ jobs:
               }
 
               private void pickSource() {
-                  pickChat(dialog -> {
+                  pickChat(false, dialog -> {
                       MessagesController mc = MessagesController.getInstance(currentAccount);
                       if (mc.isPeerNoForwards(dialog)) {
                           Toast.makeText(ApplicationLoader.applicationContext, "ذخیرهٔ محتوا در این چت بسته است", Toast.LENGTH_LONG).show();
